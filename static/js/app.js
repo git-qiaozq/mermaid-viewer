@@ -9,6 +9,7 @@
     // ========================================
     // 配置
     // ========================================
+    const native = window.viewerMac;
     const CONFIG = {
         MAX_HISTORY: 30,
         MAX_FAVORITES: 15,
@@ -52,10 +53,6 @@
         isPanning: false,
         panStart: { x: 0, y: 0 },
         panOffset: { x: 0, y: 0 },
-        // 触摸相关状态
-        isTouching: false,
-        touchStartDistance: 0,
-        touchStartZoom: 1,
         // 同步滚动状态
         isSyncScrolling: false,      // 是否正在同步滚动（防止循环触发）
         syncScrollEnabled: true,     // 是否启用同步滚动
@@ -190,6 +187,12 @@
 
         // 初始化目录导航
         initTOC();
+
+        native?.attach({
+            elements, state, showToast, detectContentType, handleInputChange, handleModeChange,
+            openFolder, renderFileList, closeHistory, loadFavorites, loadHistory, exitFullscreen,
+            initTheme, initMermaid, magnifyPreview
+        });
     }
 
     // ========================================
@@ -482,11 +485,12 @@
 
         // 上传按钮点击
         document.getElementById('btn-upload').addEventListener('click', () => {
+            if (native) return native.request('open');
             elements.fileInput.click();
         });
 
         // 打开文件夹按钮
-        elements.btnOpenFolder.addEventListener('click', openFolder);
+        elements.btnOpenFolder.addEventListener('click', () => openFolder());
 
         // 文件夹导航悬停交互（带延迟防止误关闭）
         if (elements.folderNavigator) {
@@ -559,7 +563,7 @@
         document.addEventListener('keydown', handleKeydown, true);
 
         // 退出按钮
-        document.getElementById('btn-exit').addEventListener('click', showExitModal);
+        document.getElementById('btn-exit').addEventListener('click', native ? () => native.request('quit') : showExitModal);
         document.getElementById('btn-exit-cancel').addEventListener('click', hideExitModal);
         document.getElementById('btn-exit-confirm').addEventListener('click', shutdownServer);
         document.getElementById('exit-modal').addEventListener('click', (e) => {
@@ -940,7 +944,7 @@
             // 格式化 JSON 并更新输入框
             // 对于大型 JSON（超过 500KB），跳过格式化以避免内存问题
             const MAX_FORMAT_SIZE = 500 * 1024; // 500KB
-            if (content.length <= MAX_FORMAT_SIZE) {
+            if (!native && content.length <= MAX_FORMAT_SIZE) {
                 const formattedJSON = JSON.stringify(data, null, 2);
                 if (elements.codeInput.value !== formattedJSON) {
                     // 保存当前光标位置
@@ -955,7 +959,7 @@
                     // 恢复滚动位置
                     elements.codeInput.scrollTop = scrollTop;
                 }
-            } else {
+            } else if (!native) {
                 // 大型 JSON 只显示原始大小
                 elements.charCount.textContent = `${content.length} 字符 (大文件，未格式化)`;
             }
@@ -1091,7 +1095,7 @@
 
             return `
                 <div class="json-node json-object" id="${nodeId}">
-                    <div class="json-line json-collapsible" data-expanded="${isExpanded}" ${dataAttr} onclick="window.toggleJSONFold(this)">
+                    <div class="json-line json-collapsible" data-expanded="${isExpanded}" ${dataAttr}>
                         <span class="json-fold-btn">
                             <svg class="json-fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <polyline points="6 9 12 15 18 9"/>
@@ -1131,7 +1135,7 @@
 
             return `
                 <div class="json-node json-array" id="${nodeId}">
-                    <div class="json-line json-collapsible" data-expanded="${isExpanded}" ${dataAttr} onclick="window.toggleJSONFold(this)">
+                    <div class="json-line json-collapsible" data-expanded="${isExpanded}" ${dataAttr}>
                         <span class="json-fold-btn">
                             <svg class="json-fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <polyline points="6 9 12 15 18 9"/>
@@ -1178,10 +1182,13 @@
     }
 
     /**
-     * 绑定 JSON 折叠事件（现在使用内联 onclick，此函数保留兼容性）
+     * 使用事件委托，支持懒加载的节点
      */
     function bindJSONFoldEvents() {
-        // 事件已通过内联 onclick 处理，无需额外绑定
+        elements.previewContent.querySelector('.json-tree').addEventListener('click', event => {
+            const line = event.target.closest('.json-collapsible');
+            if (line) toggleJSONFold(line);
+        });
     }
     
     
@@ -1252,9 +1259,9 @@
     }
 
     /**
-     * 切换 JSON 节点展开/折叠状态（暴露到全局以供内联 onclick 调用）
+     * 切换 JSON 节点展开/折叠状态
      */
-    window.toggleJSONFold = function(lineEl) {
+    function toggleJSONFold(lineEl) {
         const isExpanded = lineEl.dataset.expanded === 'true';
         const node = lineEl.closest('.json-node');
         // 使用 :scope 选择器确保只选中直接子元素
@@ -1277,7 +1284,7 @@
             children.style.display = 'block';
             lineEl.classList.remove('is-collapsed');
         }
-    };
+    }
 
     // ========================================
     // 渲染 Markdown
@@ -1291,7 +1298,8 @@
         resetHeadingIdCounter();
         
         // 使用 marked 解析 Markdown
-        const html = marked.parse(content);
+        const rendered = marked.parse(content);
+        const html = native ? native.cleanMarkdown(rendered) : rendered;
 
         elements.previewContent.innerHTML = `
             <div class="markdown-preview">
@@ -1320,7 +1328,7 @@
                 const { svg } = await mermaid.render(id + '-svg', code);
                 embed.innerHTML = svg;
             } catch (e) {
-                embed.innerHTML = `<div class="error-message">Mermaid 渲染错误: ${e.message}</div>`;
+                embed.innerHTML = `<div class="error-message">Mermaid 渲染错误: ${escapeHtml(e.message)}</div>`;
             }
         }
 
@@ -1330,10 +1338,7 @@
             link.addEventListener('click', (e) => {
                 e.preventDefault();
                 const targetId = decodeURIComponent(link.getAttribute('href').slice(1));
-                const targetElement = elements.previewContent.querySelector(`#${CSS.escape(targetId)}`);
-                if (targetElement) {
-                    targetElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
+                scrollToHeading(targetId);
             });
         });
 
@@ -1404,6 +1409,12 @@
             }
 
             try {
+                if (native && state.currentDocumentDirHandle) {
+                    const path = decodeURIComponent(originalSrc.split(/[?#]/)[0]);
+                    const data = await native.request('image', { path });
+                    if (data) image.src = data;
+                    continue;
+                }
                 const fileHandle = await getFileHandleByRelativePath(originalSrc);
                 if (!fileHandle) {
                     continue;
@@ -1465,6 +1476,7 @@
     // 清空内容
     // ========================================
     function handleClear() {
+        if (native) return native.request('replace', { text: '' });
         clearCurrentDocumentContext();
         elements.codeInput.value = '';
         handleInputChange();
@@ -1542,6 +1554,7 @@
     // 加载示例文件
     // ========================================
     async function loadExample(filename) {
+        if (native) return native.request('example', { path: filename });
         try {
             clearCurrentDocumentContext();
             const response = await fetch(`/examples/${filename}`);
@@ -1568,16 +1581,16 @@
     // 读取文件
     // ========================================
     function readFile(file) {
-        const allowedExtensions = ['.md', '.mmd', '.txt', '.markdown'];
         const ext = '.' + file.name.split('.').pop().toLowerCase();
 
-        if (!allowedExtensions.includes(ext)) {
-            showToast('不支持的文件格式，请上传 .md, .mmd, .txt 文件', 'error');
+        if (!SUPPORTED_FILE_EXTENSIONS.includes(ext)) {
+            showToast('请选择 Mermaid、Markdown、JSON 或 TXT 文件', 'error');
             return;
         }
 
         const reader = new FileReader();
         reader.onload = (e) => {
+            if (native) return native.request('replace', { text: e.target.result });
             clearCurrentDocumentContext();
             elements.codeInput.value = e.target.result;
             handleInputChange();
@@ -1593,7 +1606,7 @@
     // 导出图片
     // ========================================
     async function exportImage(format) {
-        const svgElement = elements.previewContent.querySelector('svg');
+        const svgElement = elements.previewContent.querySelector('.mermaid-container svg, .mermaid-embed svg');
         if (!svgElement) {
             showToast('没有可导出的图表', 'error');
             return;
@@ -1601,7 +1614,7 @@
 
         try {
             if (format === 'svg') {
-                exportSVG(svgElement);
+                await exportSVG(svgElement);
             } else {
                 await exportPNG(svgElement);
             }
@@ -1741,7 +1754,7 @@
     // 复制图片到剪贴板
     // ========================================
     async function copyToClipboard() {
-        const svgElement = elements.previewContent.querySelector('svg');
+        const svgElement = elements.previewContent.querySelector('.mermaid-container svg, .mermaid-embed svg');
         if (!svgElement) {
             showToast('没有可复制的图表', 'error');
             return;
@@ -1814,6 +1827,10 @@
 
                 canvas.toBlob(async (blob) => {
                     try {
+                        if (native) {
+                            if (await native.sendBlob('copy', blob)) showToast('图片已复制到剪贴板', 'success');
+                            return;
+                        }
                         // 检查剪贴板 API 是否可用
                         if (!navigator.clipboard || !navigator.clipboard.write) {
                             throw new Error('浏览器不支持剪贴板 API');
@@ -1844,6 +1861,7 @@
     // 使用另存为对话框保存文件
     // ========================================
     async function saveFileWithDialog(blob, suggestedName, fileType) {
+        if (native) return native.sendBlob('export', blob, suggestedName);
         // 检查是否支持 File System Access API
         if ('showSaveFilePicker' in window) {
             try {
@@ -2296,9 +2314,26 @@
     // ========================================
     // 缩放控制
     // ========================================
-    function adjustZoom(delta) {
-        state.currentZoom = Math.max(CONFIG.ZOOM_MIN, Math.min(CONFIG.ZOOM_MAX, state.currentZoom + delta));
+    // 变换原点是左上角。用实际显示位置计算焦点，兼容滚动、拖动和全屏。
+    function zoomAt(zoom, x, y, dx = 0, dy = 0) {
+        if (![zoom, x, y, dx, dy].every(Number.isFinite)) return;
+        const next = Math.max(CONFIG.ZOOM_MIN, Math.min(CONFIG.ZOOM_MAX, zoom));
+        const ratio = next / state.currentZoom;
+        const rect = elements.previewContent.getBoundingClientRect();
+        state.panOffset.x += (x - rect.left) * (1 - ratio) + dx;
+        state.panOffset.y += (y - rect.top) * (1 - ratio) + dy;
+        state.currentZoom = next;
         applyZoom();
+    }
+
+    function magnifyPreview(x, y, delta) {
+        if (!elements.previewWrapper.contains(document.elementFromPoint(x, y))) return;
+        zoomAt(state.currentZoom * (1 + delta), x, y);
+    }
+
+    function adjustZoom(delta) {
+        const rect = elements.previewWrapper.getBoundingClientRect();
+        zoomAt(state.currentZoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2);
     }
 
     function resetZoom() {
@@ -2387,91 +2422,89 @@
             }
         });
 
-        // ========================================
-        // 触摸事件支持
-        // ========================================
-
-        // 触摸开始
-        wrapper.addEventListener('touchstart', (e) => {
-            if (e.touches.length === 1) {
-                // 单指：开始拖拽
-                state.isTouching = true;
-                state.isPanning = true;
-                state.panStart = {
-                    x: e.touches[0].clientX - state.panOffset.x,
-                    y: e.touches[0].clientY - state.panOffset.y
-                };
-                wrapper.classList.add('panning');
-            } else if (e.touches.length === 2) {
-                // 双指：开始缩放
-                state.isTouching = true;
-                state.touchStartDistance = getTouchDistance(e.touches);
-                state.touchStartZoom = state.currentZoom;
-                state.isPanning = false;
-                wrapper.classList.remove('panning');
-            }
-            e.preventDefault();
-        }, { passive: false });
-
-        // 触摸移动
-        wrapper.addEventListener('touchmove', (e) => {
-            if (!state.isTouching) return;
-
-            if (e.touches.length === 1 && state.isPanning) {
-                // 单指拖拽
-                state.panOffset = {
-                    x: e.touches[0].clientX - state.panStart.x,
-                    y: e.touches[0].clientY - state.panStart.y
-                };
-                applyTransform();
-            } else if (e.touches.length === 2) {
-                // 双指缩放
-                const currentDistance = getTouchDistance(e.touches);
-                const scale = currentDistance / state.touchStartDistance;
-                let newZoom = state.touchStartZoom * scale;
-
-                // 限制缩放范围
-                newZoom = Math.max(CONFIG.ZOOM_MIN, Math.min(CONFIG.ZOOM_MAX, newZoom));
-
-                state.currentZoom = newZoom;
-                applyTransform();
-                elements.zoomLevel.textContent = `${Math.round(state.currentZoom * 100)}%`;
-            }
-            e.preventDefault();
-        }, { passive: false });
-
-        // 触摸结束
-        wrapper.addEventListener('touchend', (e) => {
-            if (e.touches.length === 0) {
-                state.isTouching = false;
-                state.isPanning = false;
-                wrapper.classList.remove('panning');
-            } else if (e.touches.length === 1) {
-                // 从双指变为单指，重新开始拖拽
-                state.isPanning = true;
-                state.panStart = {
-                    x: e.touches[0].clientX - state.panOffset.x,
-                    y: e.touches[0].clientY - state.panOffset.y
-                };
-                wrapper.classList.add('panning');
-            }
-        });
-
-        // 触摸取消
-        wrapper.addEventListener('touchcancel', () => {
-            state.isTouching = false;
-            state.isPanning = false;
-            wrapper.classList.remove('panning');
-        });
+        initPinchZoom(wrapper);
     }
 
-    // ========================================
-    // 触摸辅助函数
-    // ========================================
-    function getTouchDistance(touches) {
-        const dx = touches[0].clientX - touches[1].clientX;
-        const dy = touches[0].clientY - touches[1].clientY;
-        return Math.sqrt(dx * dx + dy * dy);
+    function initPinchZoom(wrapper) {
+        let previous = null;
+        let gestureScale = null;
+
+        // 同时记录距离和中心点。手指数变化时重新定位，避免抬起一根手指时跳动。
+        function updateTouches(points, moving) {
+            const [first, second] = points;
+            if (!first || points.length > 2) {
+                previous = null;
+                wrapper.classList.remove('panning');
+                return;
+            }
+            const next = {
+                x: second ? (first.clientX + second.clientX) / 2 : first.clientX,
+                y: second ? (first.clientY + second.clientY) / 2 : first.clientY,
+                distance: second ? Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) : 0
+            };
+            if (moving && previous) {
+                wrapper.classList.add('panning');
+                const scale = next.distance && previous.distance ? next.distance / previous.distance : 1;
+                zoomAt(state.currentZoom * scale, previous.x, previous.y,
+                    next.x - previous.x, next.y - previous.y);
+            }
+            previous = next;
+        }
+
+        if ('ontouchstart' in window || !window.PointerEvent) {
+            // 两根手指可能落在不同的 SVG 子元素上，不能只取当前节点的 targetTouches。
+            const previewTouches = e => Array.from(e.touches).filter(t => wrapper.contains(t.target));
+            wrapper.addEventListener('touchstart', e => updateTouches(previewTouches(e), false));
+            wrapper.addEventListener('touchmove', e => {
+                if (e.cancelable) e.preventDefault();
+                updateTouches(previewTouches(e), true);
+            }, { passive: false });
+            wrapper.addEventListener('touchend', e => updateTouches(previewTouches(e), false));
+            wrapper.addEventListener('touchcancel', () => updateTouches([], false));
+        } else {
+            // 部分触控显示器只提供 Pointer Events。
+            const pointers = new Map();
+            wrapper.addEventListener('pointerdown', e => {
+                if (e.pointerType !== 'touch') return;
+                pointers.set(e.pointerId, e);
+                e.target.setPointerCapture(e.pointerId);
+                updateTouches([...pointers.values()], false);
+            });
+            wrapper.addEventListener('pointermove', e => {
+                if (!pointers.has(e.pointerId)) return;
+                pointers.set(e.pointerId, e);
+                updateTouches([...pointers.values()], true);
+            });
+            function endPointer(e) {
+                if (pointers.delete(e.pointerId)) updateTouches([...pointers.values()], false);
+            }
+            wrapper.addEventListener('pointerup', endPointer);
+            wrapper.addEventListener('pointercancel', endPointer);
+            wrapper.addEventListener('lostpointercapture', endPointer);
+        }
+
+        // Chrome / Firefox 将触控板捏合转为带 Ctrl 的滚轮事件。保留普通双指滚动。
+        wrapper.addEventListener('wheel', e => {
+            if (!e.ctrlKey) return;
+            e.preventDefault();
+            if (previous || gestureScale !== null) return;
+            const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? wrapper.clientHeight : 1;
+            zoomAt(state.currentZoom * Math.exp(-e.deltaY * unit / 100), e.clientX, e.clientY);
+        }, { passive: false });
+
+        // Mac App 由 AppKit 传入增量，Safari 的 gesturechange 则报告累计比例。
+        if (native) return;
+        wrapper.addEventListener('gesturestart', e => {
+            e.preventDefault();
+            gestureScale = 1;
+        }, { passive: false });
+        wrapper.addEventListener('gesturechange', e => {
+            e.preventDefault();
+            if (previous || !gestureScale || !(e.scale > 0)) return;
+            zoomAt(state.currentZoom * e.scale / gestureScale, e.clientX, e.clientY);
+            gestureScale = e.scale;
+        }, { passive: false });
+        wrapper.addEventListener('gestureend', () => { gestureScale = null; });
     }
 
     // ========================================
@@ -2600,7 +2633,7 @@
         }
 
         elements.tocList.innerHTML = items.map(item => `
-            <button class="toc-item" data-level="${item.level}" data-target="${item.id}" title="${escapeHtml(item.text)}">
+            <button class="toc-item" data-level="${item.level}" data-target="${escapeHtml(item.id)}" title="${escapeHtml(item.text)}">
                 ${escapeHtml(item.text)}
             </button>
         `).join('');
@@ -2625,7 +2658,8 @@
 
         const targetElement = elements.previewContent.querySelector(`#${CSS.escape(id)}`);
         if (targetElement) {
-            targetElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            // WebKit 的平滑滚动会在双向同步滚动时被中断。
+            targetElement.scrollIntoView({ behavior: native ? 'auto' : 'smooth', block: 'start' });
         }
     }
 
@@ -2880,6 +2914,7 @@
     function loadFromHistory(id) {
         const item = state.history.find(h => h.id === id);
         if (item) {
+            if (native) return native.request('replace', { text: item.content });
             elements.codeInput.value = item.content;
             handleInputChange();
             closeHistory();
@@ -3028,6 +3063,7 @@
     function loadFromFavorites(id) {
         const item = state.favorites.find(f => f.id === id);
         if (item) {
+            if (native) return native.request('replace', { text: item.content });
             elements.codeInput.value = item.content;
             handleInputChange();
             closeHistory();
@@ -3538,7 +3574,7 @@
     function escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text;
-        return div.innerHTML;
+        return div.innerHTML.replace(/"/g, '&quot;');
     }
 
     function formatTime(timestamp) {
@@ -3563,28 +3599,28 @@
     // 文件夹浏览功能
     // ========================================
 
-    const SUPPORTED_FILE_EXTENSIONS = ['.md', '.mmd', '.txt', '.markdown', '.json'];
+    const SUPPORTED_FILE_EXTENSIONS = ['.md', '.mmd', '.mermaid', '.txt', '.markdown', '.json'];
     
     /**
      * 打开文件夹选择器
      */
-    async function openFolder() {
-        // 检查浏览器是否支持 File System Access API
-        if (!('showDirectoryPicker' in window)) {
+    async function openFolder(folder) {
+        if (native && !folder) return native.request('folder');
+        if (!folder && !('showDirectoryPicker' in window)) {
             showToast('您的浏览器不支持文件夹选择功能，请使用 Chrome 或 Edge 浏览器', 'error');
             return;
         }
 
         try {
             // 打开文件夹选择器
-            const dirHandle = await window.showDirectoryPicker({
+            const dirHandle = folder || await window.showDirectoryPicker({
                 mode: 'read'
             });
 
             // 保存文件夹句柄
             state.folderHandle = dirHandle;
             state.folderName = dirHandle.name;
-            state.currentDocumentDirHandle = null;
+            if (!native) state.currentDocumentDirHandle = null;
             state.currentSelectedFilePath = '';
             state.folderSupportCache = new Map();
             state.folderTree = createDirectoryNode(dirHandle.name, dirHandle, '');
@@ -3708,7 +3744,7 @@
                     continue;
                 }
 
-                const hasSupportedContent = await directoryHasSupportedContent(entry, childPath);
+                const hasSupportedContent = native || await directoryHasSupportedContent(entry, childPath);
                 if (!hasSupportedContent) {
                     continue;
                 }
@@ -3746,7 +3782,7 @@
      * 根据扩展名获取文件类型
      */
     function getFileType(ext) {
-        if (ext === '.mmd') return 'mermaid';
+        if (ext === '.mmd' || ext === '.mermaid') return 'mermaid';
         if (ext === '.md' || ext === '.markdown') return 'markdown';
         if (ext === '.json') return 'json';
         return 'text';
@@ -3908,6 +3944,11 @@
      */
     async function loadFileFromFolder(file) {
         try {
+            if (native) {
+                await native.request('select', { path: file.path });
+                elements.folderNavigator.classList.remove('hover-active');
+                return;
+            }
             const fileHandle = file.handle;
             const fileData = await fileHandle.getFile();
             const content = await fileData.text();

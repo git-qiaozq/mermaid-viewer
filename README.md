@@ -1,6 +1,8 @@
 # Mermaid Viewer
 
-本地化的 Mermaid 图表和 Markdown 文档展示工具，支持离线使用。
+在本地预览 Mermaid 图表、Markdown 文档和 JSON 数据，支持离线使用。
+
+**[下载 Mac 版 1.0.1（Apple 芯片，2.4 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.1/MermaidViewer-1.0.1-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
 
 ## 功能特性
 
@@ -15,11 +17,35 @@
 - **暗黑主题**：精美的暗黑风格界面设计
 - **完全离线**：所有依赖库已内置，无需网络连接
 
-## macOS 独立版
+## Mac 版下载安装
 
-Mac 版使用 Swift、AppKit 和 WKWebView，内置前端、渲染库和示例。安装后可独立运行，无需 Python 或本地服务器。适用于 Apple 芯片和 macOS 13 及以上版本。
+Mac 独立版仅支持 **Apple 芯片（arm64）和 macOS 13 及以上版本**。在苹果菜单中选择「关于本机」可查看芯片和系统版本。Intel Mac 可使用[网页版](#网页版快速开始)。
 
-在装有 Xcode 命令行工具的 Mac 上，从仓库根目录运行以下命令。
+1. 下载 [MermaidViewer-1.0.1-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.1/MermaidViewer-1.0.1-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
+2. 在访达中双击 ZIP 解压，把 `MermaidViewer.app` 拖入「应用程序」文件夹。若已安装旧版，请先保存文档并退出旧版，再选择「替换」。
+3. 从「应用程序」打开 Mermaid Viewer，点击「示例」→「流程图」查看预览，或按 ⌘O 打开本地文件。
+
+### 首次打开时提示无法验证开发者
+
+Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.0.1 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/V1.0.1)上的 SHA-256 校验值比对。
+
+```bash
+shasum -a 256 ~/Downloads/MermaidViewer-1.0.1-AppleSilicon.zip
+```
+
+确认来源可信且校验值一致后，可前往「系统设置」→「隐私与安全性」，找到 Mermaid Viewer，点击「仍要打开」并按提示确认。若校验值不一致，或系统提示应用已损坏、会损害电脑，请停止安装。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
+
+### Mac 版常用操作
+
+- 用 ⌘O 打开 UTF-8 文件，⇧⌘O 打开文件夹，⌘N 新建窗口，⌘T 新建标签页。Finder 中也可选「打开方式 → Mermaid Viewer」。
+- ⌘S 保存源文件，⇧⌘S 另存为。Mac 版预览 JSON 时保留源文格式，可单独导出格式化的 JSON。当前文件无未保存编辑时，外部更改会自动刷新。
+- ⌘E 导出 SVG，⇧⌘E 导出 PNG，⇧⌘C 复制图表。⌘F 查找源文，⌘B 切换预览，⇧⌘H 打开历史与收藏。
+- 在普通或全屏预览区，用触控板双指张合可围绕指针缩放。触摸屏可双指缩放、单指拖动。缩放范围为 25% 至 300%，按 ⌘0 复位。网页版也支持 Ctrl 加滚轮缩放。
+- Mac 版与浏览器分别保存历史和收藏。Markdown 支持常用 HTML 排版，过滤脚本及事件属性。相对路径图片限于当前文件所在目录及子目录。
+
+### 从源码构建 Mac 版（可选）
+
+Mac 版使用 Swift、AppKit 和 WKWebView。在装有 Xcode 命令行工具的 Mac 上，从仓库根目录运行以下命令。
 
 ```bash
 # 仅构建，产物位于 build.noindex/MermaidViewer.app
@@ -34,12 +60,7 @@ open /Applications/MermaidViewer.app
 
 升级前请先退出已安装的版本。安装脚本会将同一应用标识的旧版压缩为 ZIP，存放在 `~/Library/Application Support/MermaidViewer/Backups/`。脚本会先解压核对文件内容和签名，验证通过后再替换应用。需要恢复时，解压即可得到 `MermaidViewer.app`。
 
-- 用 ⌘O 打开 UTF-8 文件，⇧⌘O 打开文件夹，⌘N 新建窗口，⌘T 新建标签页。Finder 中也可选「打开方式 → Mermaid Viewer」。
-- ⌘S 保存源文件，⇧⌘S 另存为。Mac 版预览 JSON 时保留源文格式，可单独导出格式化的 JSON。当前文件无未保存编辑时，外部更改会自动刷新。
-- ⌘E 导出 SVG，⇧⌘E 导出 PNG，⇧⌘C 复制图表。⌘F 查找源文，⌘B 切换预览，⇧⌘H 打开历史与收藏。
-- 在普通或全屏预览区，用触控板双指张合可围绕指针缩放。触摸屏可双指缩放、单指拖动。缩放范围为 25% 至 300%，按 ⌘0 复位。网页版也支持 Ctrl 加滚轮缩放。
-- Mac 版与浏览器分别保存历史和收藏。Markdown 支持常用 HTML 排版，过滤脚本及事件属性。相对路径图片限于当前文件所在目录及子目录。
-- 验证时可从「示例」打开流程图，导出 PNG，再从 Finder 打开 `examples/sample-document.md`，核对目录跳转和内嵌图表。用临时 JSON 文件测试保存、外部刷新和退出前的未保存提示。
+构建完成后，可从「示例」打开流程图，导出 PNG，再从 Finder 打开 `examples/sample-document.md`，核对目录跳转和内嵌图表。用临时 JSON 文件测试保存、外部刷新和退出前的未保存提示。
 
 ## 网页版系统要求
 
@@ -102,7 +123,7 @@ python server.py
 #### 导出 JSON 数据
 - **导出 JSON**：保存格式化的 JSON 文件
 
-### 快捷键
+### 网页版快捷键
 
 | 快捷键                 | 功能           |
 | ---------------------- | -------------- |

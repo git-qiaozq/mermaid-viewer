@@ -12,6 +12,14 @@ There is no build pipeline or package manager in this repo.
 
 After changes, verify the app manually in a browser by loading Mermaid, Markdown, and JSON content, opening a file from `examples/`, and testing export or history behavior if your change touches those areas.
 
+## Local Upgrade After Each GitHub Release
+After successfully publishing each new MermaidViewer release on GitHub, automatically upgrade `/Applications/MermaidViewer.app` on this Mac in the same task without asking for confirmation.
+
+1. Verify the release ZIP against its published SHA-256 digest.
+2. Back up the existing app with `./script/backup.sh /Applications/MermaidViewer.app`. Keep the existing installation intact if the backup fails. Never force-quit the app or discard unsaved work.
+3. Install from the verified ZIP once the app has exited. Skip `script/install.sh` because it rebuilds from source. Verify the installed version, build number, code signature, and app icon against the release. Restore the backup if the replacement fails verification.
+4. Report the GitHub release and local upgrade results, including the backup path and any remaining blocker.
+
 ## Coding Style & Naming Conventions
 Follow the existing style in place: 4-space indentation for Python, JavaScript, and CSS blocks. Use `snake_case` for Python functions and variables, `camelCase` for JavaScript functions and state fields, and lowercase kebab-case for CSS classes and example file names such as `class-diagram.mmd`. Prefer small targeted edits in `app.js`; keep shared constants grouped in `CONFIG` and avoid mixing new feature state into unrelated sections. Preserve the current bilingual comments only when they add context.
 

@@ -2,7 +2,7 @@
 
 在本地预览 Mermaid 图表、Markdown 文档和 JSON 数据，支持离线使用。
 
-**[下载 Mac 版 1.0.2（Apple 芯片，2.5 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.2/MermaidViewer-1.0.2-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
+**[下载 Mac 版 1.0.3（Apple 芯片，2.7 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.3/MermaidViewer-1.0.3-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
 
 ## 功能特性
 
@@ -21,16 +21,16 @@
 
 Mac 独立版仅支持 **Apple 芯片（arm64）和 macOS 13 及以上版本**。在苹果菜单中选择「关于本机」可查看芯片和系统版本。Intel Mac 可使用[网页版](#网页版快速开始)。
 
-1. 下载 [MermaidViewer-1.0.2-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.2/MermaidViewer-1.0.2-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
+1. 下载 [MermaidViewer-1.0.3-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.3/MermaidViewer-1.0.3-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
 2. 在访达中双击 ZIP 解压，把 `MermaidViewer.app` 拖入「应用程序」文件夹。若已安装旧版，请先保存文档并退出旧版，再选择「替换」。
 3. 从「应用程序」打开 Mermaid Viewer，点击「示例」→「流程图」查看预览，或按 ⌘O 打开本地文件。
 
 ### 首次打开时提示无法验证开发者
 
-Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.0.2 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/V1.0.2)上的 SHA-256 校验值比对。
+Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.0.3 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/V1.0.3)上的 SHA-256 校验值比对。
 
 ```bash
-shasum -a 256 ~/Downloads/MermaidViewer-1.0.2-AppleSilicon.zip
+shasum -a 256 ~/Downloads/MermaidViewer-1.0.3-AppleSilicon.zip
 ```
 
 确认来源可信且校验值一致后，可前往「系统设置」→「隐私与安全性」，找到 Mermaid Viewer，点击「仍要打开」并按提示确认。若校验值不一致，或系统提示应用已损坏、会损害电脑，请停止安装。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
@@ -389,6 +389,10 @@ PORT = 8080  # 修改为你需要的端口
 MIT License
 
 ## 更新日志
+
+### Mac 独立版 1.0.3
+
+- 将应用图标从「潮汐」更新为「叠图」，在 Finder 和 Dock 中使用绿色玻璃图层与节点连线图案。
 
 ### Mac 独立版 1.0.2
 

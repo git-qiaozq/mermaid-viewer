@@ -74,10 +74,10 @@ async function runTests(native) {
     edit(JSON.stringify({ items: Array.from({ length: 101 }, (_, i) => i), longValue }));
     await waitFor(() => el('.json-expand'));
     click('.json-expand');
-    check(el('.json-string').textContent === JSON.stringify(longValue), 'expand full string');
+    check(el('.json-full').textContent === JSON.stringify(longValue), 'expand full string');
     click('.json-array .json-collapsible');
     await waitFor(() => document.querySelectorAll('.json-number').length === 101);
-    check(el('.json-array .json-children .json-line:last-child').textContent === '100', 'lazy array');
+    check([...document.querySelectorAll('.json-number')].at(-1).textContent === '100', 'lazy array');
     edit('{"id":1} trailing');
     await waitFor(() => el('.error-message'));
     click('#btn-export-json');
@@ -158,15 +158,21 @@ async function runTests(native) {
     if (!native) {
         const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>'],
             'icon.svg', { type: 'image/svg+xml' });
+        let scans = 0;
         window.showDirectoryPicker = async () => ({
             name: 'test',
             async *values() {
+                yield { kind: 'directory', name: 'images', async *values() { scans++; } };
                 yield { kind: 'file', name: 'test.md', getFile: async () => new File(['# Test\n![icon](icon.svg)'], 'test.md') };
             },
             getFileHandle: async () => ({ getFile: async () => file })
         });
         click('#btn-open-folder');
         await waitFor(() => el('.folder-tree-item.is-file'));
+        check(!scans, 'open only the root directory');
+        click('.folder-tree-item.is-directory');
+        await waitFor(() => scans === 1);
+        check(scans === 1, 'read subdirectory on expansion');
         click('.folder-tree-item.is-file');
         await waitFor(() => el('.markdown-preview img')?.naturalWidth === 20);
         click('#btn-export-html');
@@ -179,5 +185,131 @@ async function runTests(native) {
         await image.decode();
         check(image.src.startsWith('data:image/') && image.naturalWidth === 20, 'standalone HTML');
     }
+    // The native bridge and browser clipboard are both stubbed. No system clipboard access.
+    const copied = [];
+    if (native) {
+        const request = viewerMac.request;
+        viewerMac.request = async (action, args) => {
+            if (action !== 'copyText') return request(action, args);
+            copied.push(args.text);
+            return true;
+        };
+    } else {
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: async text => copied.push(text) }, configurable: true
+        });
+    }
+    function query(value, scope = 'all') {
+        el('#json-scope').value = scope;
+        el('#json-search').value = value;
+        el('#json-search').dispatchEvent(new Event('input'));
+    }
+
+    click('[data-mode="json"]');
+    for (const invalid of ['[1,]', 'true false', '1e-', '01', '"\\x"', '{"a" 5}', '{"a":', '[{}', '["\n"]']) {
+        let problem;
+        try {
+            JsonSource.parse(invalid);
+        } catch (error) {
+            problem = error;
+        }
+        check(problem instanceof SyntaxError && problem.column > 0, 'strict validation ' + invalid);
+    }
+    const nested = '['.repeat(10000) + 'null' + ']'.repeat(10000);
+    check(JsonSource.parse(nested).count === 10001, 'deep input without recursion');
+    edit('false');
+    await waitFor(() => el('.json-boolean'));
+    check(el('.json-boolean').textContent === 'false', 'manual mode accepts scalar');
+    edit('{\n  "a": [1,]\n}');
+    await waitFor(() => el('#json-locate-error'));
+    check(el('.json-error').textContent.includes('第 2 行，第 11 列'), 'line and column');
+    click('#json-locate-error');
+    check(input.value.slice(input.selectionStart, input.selectionEnd) === ']', 'select syntax error');
+    const long = 's'.repeat(750) + 'Needle';
+    edit(JSON.stringify({ list: [{ 'a.b': long }, { 'a.b': 'A.B' }], '': { 'q"\\': 0 } }));
+    await waitFor(() => el('.json-tree'));
+    click('#json-fold');
+    check(document.querySelectorAll('.json-line').length === 1, 'collapse all');
+    query('a.b', 'key');
+    await waitFor(() => el('.json-count').textContent === '1 / 2');
+    check(el('.json-path').textContent === '$.list[0]["a.b"]', 'search through collapsed nodes');
+    el('#json-search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true }));
+    check(el('.json-path').textContent === '$.list[1]["a.b"]', 'backward wraparound');
+    el('#json-search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    check(el('.json-path').textContent === '$.list[0]["a.b"]', 'forward wraparound');
+    click('#json-next');
+    check(el('.json-path').textContent === '$.list[1]["a.b"]', 'next match');
+    click('#json-copy-path');
+    check(copied.pop() === '$.list[1]["a.b"]', 'copy path');
+    click('#json-prev');
+    click('#json-copy-value');
+    check(copied.pop() === long, 'copy complete string without JSON quotes');
+    query('needle', 'value');
+    await waitFor(() => el('.json-count').textContent === '1 / 1');
+    check(el('.json-full').textContent.includes('Needle'), 'reveal matching text beyond truncation');
+    click('#json-copy-path');
+    check(copied.pop() === '$.list[0]["a.b"]', 'path after value search');
+    query('q"', 'key');
+    await waitFor(() => el('.json-path').textContent === String.raw`$[""]["q\"\\"]`);
+    click('#json-source');
+    check(input.value.slice(input.selectionStart, input.selectionEnd).endsWith(':0'), 'locate exact source token');
+    query('missing');
+    await waitFor(() => el('.json-count').textContent === '无结果');
+    check(el('#json-next').disabled, 'no matches');
+    click('#auto-history');
+    const historyBefore = localStorage.getItem('mermaid-viewer-history');
+    edit('{"fresh":true}');
+    await waitFor(() => el('.json-key')?.textContent === '"fresh"');
+    check(localStorage.getItem('mermaid-viewer-history') === historyBefore, 'opt out of auto history');
+    click('#auto-history');
+
+    // Observe actual worker completion, including in the app bundle under its CSP.
+    const WorkerClass = window.Worker;
+    let launched = 0, returned = 0, released = 0;
+    window.Worker = class extends WorkerClass {
+        constructor(url) {
+            super(url);
+            launched++;
+            this.addEventListener('message', () => returned++);
+        }
+        terminate() {
+            released++;
+            return super.terminate();
+        }
+    };
+    const large = JSON.stringify(Array.from({ length: 30000 }, (_, id) => ({ id, value: 'record-' + id })));
+    edit(large);
+    await waitFor(() => el('.json-tree'));
+    check(launched === 1 && returned === 1 && released === 1, 'background index and worker cleanup');
+    check(historyBefore === localStorage.getItem('mermaid-viewer-history'), 'large file skips history');
+    check(input.classList.contains('json-nowrap'), 'avoid wrapping long documents by default');
+    click('#json-wrap-toggle');
+    check(!input.classList.contains('json-nowrap') && input.value === large, 'wrap without modifying JSON');
+    click('#json-wrap-toggle');
+    click('#json-open');
+    check(document.querySelectorAll('.json-line').length < 128, 'bounded rows even when expanded');
+    query('record-29999', 'value');
+    await waitFor(() => el('.json-path').textContent === '$[29999].value');
+    check(el('.is-match')?.textContent.includes('record-29999'), 'virtual scroll reveals last result');
+    click('#json-copy-value');
+    check(copied.pop() === 'record-29999', 'copy offscreen result');
+    click('#btn-export-json');
+    await waitFor(() => saved.length === 1);
+    check((await saved.pop().text()).includes('"record-29999"'), 'large formatted export');
+    check(launched === 2 && returned === 2 && released === 2, 'format in worker and reuse validated input');
+    const signal = new AbortController().signal;
+    const invalid = await JsonSource.process('parse', large + '\n!', signal).then(() => null, failure => failure);
+    check(invalid.line === 2 && invalid.column === 1 && invalid.offset === large.length + 1, 'worker error location');
+
+    const abort = new AbortController();
+    const pending = JsonSource.process('parse', large, abort.signal);
+    abort.abort();
+    const error = await pending.then(() => null, failure => failure);
+    check(error?.name === 'AbortError' && launched === released, 'cancel stale index');
+    click('[data-mode="markdown"]');
+    edit('# Replaced');
+    await waitFor(() => el('.markdown-preview h1')?.textContent === 'Replaced');
+    check(!el('.json-tree') && !el('#json-search'), 'tear down JSON view');
+    window.Worker = WorkerClass;
     return checks.length + ' checks passed';
 }

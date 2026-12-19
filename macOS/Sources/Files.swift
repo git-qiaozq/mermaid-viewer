@@ -12,7 +12,7 @@ enum Files {
               try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSLocalizedDescriptionKey: "请选择 Mermaid、Markdown、JSON 或 TXT 文件。"])
         }
-        let data = try Data(contentsOf: url)
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard let text = String(data: data, encoding: .utf8) else {
             throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [NSLocalizedDescriptionKey: "请使用 UTF-8 编码的文本文件。"])
         }

@@ -1,0 +1,388 @@
+/* Keep controls fixed while only the JSON rows scroll and zoom. */
+.preview-wrapper.json-active {
+    overflow: hidden;
+    touch-action: pan-x pan-y;
+    cursor: default;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+.json-active .preview-content {
+    padding: 0;
+    transform: none !important;
+    overflow: auto;
+}
+
+#json-wrap:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.code-editor.json-nowrap {
+    white-space: pre;
+    overflow-wrap: normal;
+    overflow: auto;
+}
+
+#json-status {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: normal;
+    margin-left: 6px;
+}
+
+#json-status.valid {
+    color: var(--accent-green);
+}
+
+#json-status.invalid {
+    color: var(--accent-red);
+}
+
+.json-preview {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    container-type: inline-size;
+}
+
+.json-tools, .json-pathbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 9px 12px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-muted);
+    color: var(--text-secondary);
+}
+
+.json-preview button, .json-tools select {
+    font: 12px var(--font-sans);
+    color: var(--text-secondary);
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 5px;
+    padding: 5px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.json-tools select {
+    background: var(--bg-tertiary);
+    padding: 4px;
+    height: 30px;
+}
+
+.json-tools button, .json-preview .json-collapsible {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    flex-shrink: 0;
+}
+
+.json-preview button:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.json-preview button:focus-visible, .json-tools select:focus-visible {
+    outline: 2px solid var(--border-accent);
+}
+
+.json-preview button:disabled {
+    opacity: 0.38;
+    cursor: default;
+}
+
+.json-preview svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+}
+
+.json-search-box {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    height: 31px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+}
+
+.json-search-box:focus-within {
+    border-color: var(--border-accent);
+}
+
+#json-search {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    font: 13px var(--font-sans);
+    background: transparent;
+    color: var(--text-primary);
+}
+
+.json-count {
+    font: 11px var(--font-mono);
+    white-space: nowrap;
+}
+
+.json-divider {
+    width: 1px;
+    height: 16px;
+    margin: 0 3px;
+    background: var(--border-default);
+}
+
+.json-warning {
+    background: var(--bg-secondary);
+    padding: 5px 14px;
+    color: var(--accent-orange);
+    font-size: 12px;
+}
+
+.json-tree {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    outline: none;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+}
+
+.json-tree:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--border-accent);
+}
+
+.json-space {
+    position: relative;
+    min-width: 100%;
+}
+
+.json-window {
+    position: absolute;
+    min-width: 100%;
+    width: max-content;
+    left: 0;
+}
+
+.json-line {
+    height: var(--json-row);
+    display: flex;
+    align-items: center;
+    padding-right: 1.4em;
+    white-space: pre;
+    cursor: pointer;
+}
+
+.json-line:hover {
+    background: var(--bg-secondary);
+}
+
+.json-line.is-selected {
+    background: rgba(56, 139, 253, 0.12);
+    box-shadow: inset 3px 0 var(--border-accent);
+}
+
+.json-line.is-match {
+    box-shadow: inset 3px 0 var(--accent-orange);
+}
+
+.json-line mark, .json-error mark {
+    color: var(--text-primary);
+    background: rgba(236, 165, 26, 0.36);
+    border-radius: 2px;
+}
+
+.json-preview .json-collapsible, .json-indent {
+    width: 1.55em;
+    height: 100%;
+    font-size: inherit;
+}
+
+.json-collapsible svg {
+    width: 1.15em;
+    height: 1.15em;
+}
+
+.json-collapsible[aria-expanded="true"] svg {
+    transform: rotate(90deg);
+}
+
+.json-hint, .json-index, .json-comma, .json-colon {
+    color: var(--text-secondary);
+}
+
+.json-hint, .json-index {
+    font-size: 0.86em;
+    user-select: none;
+}
+
+.json-hint {
+    margin-left: 1em;
+}
+
+.json-index {
+    min-width: 2.4em;
+    margin-right: 0.9em;
+    text-align: right;
+    border-right: 1px solid var(--border-default);
+    padding-right: 0.8em;
+}
+
+.json-key { color: var(--text-accent); }
+.json-string { color: var(--accent-green); }
+.json-number { color: var(--accent-orange); }
+.json-boolean { color: var(--accent-purple); }
+.json-null { color: var(--accent-red); }
+
+.json-pathbar {
+    border-top: 1px solid var(--border-default);
+    border-bottom: 0;
+    padding: 7px 10px 7px 14px;
+    min-height: 40px;
+}
+
+.json-path {
+    min-width: 0;
+    overflow: auto;
+    flex: 1;
+    scrollbar-width: thin;
+    font: 12px var(--font-mono);
+    white-space: pre;
+    color: var(--text-accent);
+}
+
+.json-pathbar button {
+    background: var(--bg-tertiary);
+    border-color: var(--border-default);
+}
+
+.json-preview .json-expand {
+    margin-right: 8px;
+    height: 90%;
+    padding: 0 6px;
+    font-size: 0.9em;
+    color: var(--text-accent);
+    background: var(--bg-tertiary);
+}
+
+.json-detail {
+    position: relative;
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border-default);
+}
+
+.json-full {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 13px/1.6 var(--font-mono);
+    padding: 12px 40px 12px 16px;
+    max-height: 24vh;
+    overflow: auto;
+}
+
+.json-preview .json-close {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    font-size: 16px;
+}
+
+.json-error {
+    margin: 24px;
+    font: 14px/1.6 var(--font-sans);
+    white-space: normal;
+}
+
+.json-error p {
+    margin-top: 4px;
+    color: var(--text-primary);
+}
+
+.json-error pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 13px/1.6 var(--font-mono);
+    margin: 12px 0;
+    color: var(--text-secondary);
+}
+
+.json-error mark {
+    border-bottom: 2px solid var(--accent-red);
+}
+
+@container (max-width: 430px) {
+    .json-tools, .json-pathbar { padding-inline: 6px; gap: 2px; }
+    .json-tools button { width: 23px; }
+    .json-pathbar button { padding-inline: 4px; }
+    .json-divider, .json-search-box svg { display: none; }
+    .json-count { max-width: 58%; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Fit the fourth mode even in the Mac window's narrowest split layout. */
+@media (max-width: 1330px) {
+    .toolbar { padding-inline: 12px; }
+    .toolbar-right, .toolbar-left { gap: 6px; }
+    .toolbar .mode-btn { padding-inline: 9px; }
+    .toolbar-right .action-btn { padding-inline: 9px; }
+    .toolbar .exit-btn { margin-left: 0; }
+}
+
+@media (max-width: 1200px) {
+    .logo-text, .toolbar-right .action-btn > span { display: none; }
+}
+
+@media (max-width: 900px) {
+    .toolbar .mode-btn { padding-inline: 7px; }
+    .toolbar-right .action-btn { padding-inline: 7px; }
+    .toolbar .mode-switch { gap: 0; }
+}
+
+@media (max-width: 870px) {
+    .toolbar { flex-wrap: wrap; gap: 7px; }
+    .toolbar-center { order: 3; width: 100%; justify-content: center; }
+    .toolbar .mode-btn span { display: inline; }
+    .toolbar .mode-btn { padding-inline: 8px; }
+    .toolbar .mode-btn svg { display: none; }
+    .preview-panel .panel-header { padding-inline: 10px; }
+    .panel-actions { gap: 4px; }
+}
+
+@media (max-width: 560px) {
+    .toolbar-left .logo, .toolbar-right .dropdown-arrow { display: none; }
+    .toolbar-right, .toolbar-left { gap: 3px; }
+    .toolbar-right .action-btn { padding-inline: 5px; }
+    .toolbar-left .dropdown-trigger { padding-inline: 6px; }
+    .toolbar-right .export-menu { right: -46px; min-width: 190px; }
+    .toolbar .mode-btn { padding-inline: 6px; }
+    .toolbar { padding-inline: 8px; }
+}
+
+@media (max-width: 380px) {
+    .toolbar-left .dropdown-trigger span { display: none; }
+    .toolbar-left .dropdown-arrow { display: none; }
+    .toolbar-right .action-btn { padding-inline: 4px; }
+}

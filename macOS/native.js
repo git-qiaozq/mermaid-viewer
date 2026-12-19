@@ -113,7 +113,7 @@
 
     function attach(callbacks) {
         api = callbacks;
-        const { elements, state, detectContentType } = api;
+        const { elements, state } = api;
         const upload = document.getElementById('btn-upload');
         upload.title = '打开文件 (⌘O)';
         upload.querySelector('span').textContent = '打开文件';
@@ -127,8 +127,8 @@
         }
         elements.codeInput.spellcheck = false;
         elements.codeInput.addEventListener('input', () => {
-            const text = elements.codeInput.value;
-            request('edited', { text, type: detectContentType(text) });
+            const { content, type } = state.renderJob;
+            request('edited', { text: content, type });
         });
         window.addEventListener('storage', e => {
             if (e.key === 'mermaid-viewer-theme') themeChanged();
@@ -141,6 +141,10 @@
                 api.magnifyPreview(payload.x, payload.y, payload.delta);
             } else if (event === 'command') {
                 if (payload.name === 'find') return find();
+                if (payload.name === 'json-search') {
+                    if (!api.focusJsonSearch()) api.showToast('请先打开有效的 JSON', 'info');
+                    return;
+                }
                 if (payload.name === 'system') {
                     localStorage.removeItem('mermaid-viewer-theme');
                     return themeChanged();
@@ -163,10 +167,7 @@
                 elements.codeInput.scrollTo(0, 0);
                 elements.previewWrapper.scrollTo(0, 0);
                 document.getElementById('btn-zoom-reset').click();
-                const mode = ['md', 'markdown'].includes(payload.ext) ? 'markdown'
-                    : ['mermaid', 'mmd'].includes(payload.ext) ? 'mermaid' : 'auto';
-                api.handleModeChange(mode);
-                request('type', { type: detectContentType(payload.text) });
+                api.handleModeChange(api.modeForExtension(payload.ext));
                 if (!payload.text) elements.codeInput.focus();
             } else if (event === 'notice') {
                 api.showToast(payload.message, 'info');

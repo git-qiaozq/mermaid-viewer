@@ -2,17 +2,17 @@
 
 在本地预览 Mermaid 图表、Markdown 文档和 JSON 数据，支持离线使用。
 
-**[下载 Mac 版 1.0.3（Apple 芯片，2.7 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.3/MermaidViewer-1.0.3-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
+**[下载 Mac 版 1.1.0（Apple 芯片，2.7 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/macOS-1.1.0/MermaidViewer-1.1.0-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
 
 ## 功能特性
 
 - **Mermaid 图表渲染**：支持流程图、时序图、类图、状态图、ER图、甘特图、饼图等
 - **Markdown 文档渲染**：完整支持 GFM (GitHub Flavored Markdown)
-- **JSON 数据展示**：支持 JSON 数据树状展示、格式化、智能检测和导出
+- **JSON 数据展示** 支持独立模式、格式校验、字段和值搜索、路径复制、原文定位和无损数字导出。
 - **智能识别**：自动检测输入内容类型（Mermaid/Markdown/JSON）
 - **文件上传**：支持 `.md`、`.mmd`、`.json`、`.txt`、`.markdown` 文件
 - **文件夹浏览**：打开本地文件夹，快速浏览和加载文件（Mac 独立版或 Chrome/Edge）
-- **历史记录**：最多保存最近 30 条记录到本地存储
+- **历史记录** 最多保留 30 条，可关闭自动保存。超过 512 KiB 的文档跳过自动记录。
 - **导出功能**：支持导出为 SVG、PNG 和 JSON 格式
 - **暗黑主题**：精美的暗黑风格界面设计
 - **完全离线**：所有依赖库已内置，无需网络连接
@@ -21,16 +21,16 @@
 
 Mac 独立版仅支持 **Apple 芯片（arm64）和 macOS 13 及以上版本**。在苹果菜单中选择「关于本机」可查看芯片和系统版本。Intel Mac 可使用[网页版](#网页版快速开始)。
 
-1. 下载 [MermaidViewer-1.0.3-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/V1.0.3/MermaidViewer-1.0.3-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
+1. 下载 [MermaidViewer-1.1.0-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/macOS-1.1.0/MermaidViewer-1.1.0-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
 2. 在访达中双击 ZIP 解压，把 `MermaidViewer.app` 拖入「应用程序」文件夹。若已安装旧版，请先保存文档并退出旧版，再选择「替换」。
 3. 从「应用程序」打开 Mermaid Viewer，点击「示例」→「流程图」查看预览，或按 ⌘O 打开本地文件。
 
 ### 首次打开时提示无法验证开发者
 
-Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.0.3 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/V1.0.3)上的 SHA-256 校验值比对。
+Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.1.0 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/macOS-1.1.0)上的 SHA-256 校验值比对。
 
 ```bash
-shasum -a 256 ~/Downloads/MermaidViewer-1.0.3-AppleSilicon.zip
+shasum -a 256 ~/Downloads/MermaidViewer-1.1.0-AppleSilicon.zip
 ```
 
 确认来源可信且校验值一致后，可前往「系统设置」→「隐私与安全性」，找到 Mermaid Viewer，点击「仍要打开」并按提示确认。若校验值不一致，或系统提示应用已损坏、会损害电脑，请停止安装。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
@@ -39,7 +39,7 @@ shasum -a 256 ~/Downloads/MermaidViewer-1.0.3-AppleSilicon.zip
 
 - 用 ⌘O 打开 UTF-8 文件，⇧⌘O 打开文件夹，⌘N 新建窗口，⌘T 新建标签页。Finder 中也可选「打开方式 → Mermaid Viewer」。
 - ⌘S 保存源文件，⇧⌘S 另存为。Mac 版预览 JSON 时保留源文格式，可单独导出格式化的 JSON。当前文件无未保存编辑时，外部更改会自动刷新。
-- ⌘E 导出 SVG，⇧⌘E 导出 PNG，⇧⌘C 复制图表。⌘F 查找源文，⌘B 切换预览，⇧⌘H 打开历史与收藏。
+- ⌘E 导出 SVG，⇧⌘E 导出 PNG，⇧⌘C 复制图表。⌘F 查找源文，⇧⌘F 搜索 JSON，⌘B 切换预览，⇧⌘H 打开历史与收藏。
 - 在普通或全屏预览区，用触控板双指张合可围绕指针缩放。触摸屏可双指缩放、单指拖动。缩放范围为 25% 至 300%，按 ⌘0 复位。网页版也支持 Ctrl 加滚轮缩放。
 - Mac 版与浏览器分别保存历史和收藏。Markdown 支持常用 HTML 排版，过滤脚本及事件属性。相对路径图片限于当前文件所在目录及子目录。
 
@@ -102,7 +102,7 @@ python server.py
 
 ### 输入方式
 
-1. **直接输入**：在左侧编辑区直接输入 Mermaid 代码或 Markdown 内容
+1. **直接输入** 支持 Mermaid 代码、Markdown 文档和 JSON 数据。
 2. **文件上传**：点击"上传文件"按钮选择文件
 3. **拖拽上传**：将文件直接拖拽到编辑区
 4. **打开文件夹**：点击"打开文件夹"按钮选择目录，通过悬浮导航快速切换文件
@@ -112,6 +112,7 @@ python server.py
 - **自动**：自动检测输入内容类型
 - **Mermaid**：强制按 Mermaid 格式渲染
 - **Markdown**：强制按 Markdown 格式渲染
+- **JSON** 按 JSON 语法校验并显示树，支持对象、数组及单个字符串、数字、布尔值和 `null`。
 
 ### 导出功能
 
@@ -124,7 +125,7 @@ python server.py
 - **导出带样式 HTML** 会等待图表渲染完成。网页版需要先用「打开文件夹」载入文档，才能将已读取的本地图片嵌入 HTML。网络图片仍使用原链接。
 
 #### 导出 JSON 数据
-- **导出 JSON**：保存格式化的 JSON 文件
+- **导出 JSON** 可选择格式化排版或保留编辑框中的原文。
 
 ### 网页版快捷键
 
@@ -134,6 +135,7 @@ python server.py
 | `Ctrl/Cmd + E`         | 导出 SVG       |
 | `Ctrl/Cmd + Shift + E` | 导出 PNG       |
 | `Ctrl/Cmd + H`         | 切换历史面板   |
+| `Ctrl/Cmd + Shift + F` | 搜索 JSON 字段或值 |
 | `Escape`               | 关闭历史面板   |
 
 ## Mermaid 示例
@@ -274,7 +276,11 @@ mermaid-viewer/
 ├── server.py              # Python HTTP 服务器（命令行启动）
 ├── start.pyw              # 无窗口启动脚本（Windows 双击启动）
 ├── README.md              # 使用说明
+├── macOS/                 # 独立版源码与原生桥接
+├── script/                # 构建、安装及备份
+├── tests/                 # WebKit 回归测试
 ├── examples/              # 示例文件
+│   ├── orders.json        # 订单示例
 │   ├── flowchart.mmd      # 流程图示例
 │   ├── sequence.mmd       # 时序图示例
 │   ├── class-diagram.mmd  # 类图示例
@@ -287,13 +293,15 @@ mermaid-viewer/
     ├── index.html         # 主页面
     ├── css/
     │   ├── style.css      # 应用样式
+    │   ├── json.css       # JSON 预览样式
     │   └── highlight-dark.min.css  # 代码高亮主题
     └── js/
         ├── app.js         # 应用逻辑
         ├── mermaid.min.js # Mermaid 图表库
         ├── marked.min.js  # Markdown 解析库
         ├── highlight.min.js # 代码高亮库
-        └── json-viewer    # JSON 树形展示组件
+        ├── json-source.js # JSON 校验、索引与格式化
+        └── json-view.js   # JSON 树、搜索及定位
 ```
 
 ## 示例文件
@@ -310,38 +318,30 @@ mermaid-viewer/
 | `gantt.mmd`          | Mermaid  | 项目开发甘特图     |
 | `pie-chart.mmd`      | Mermaid  | 开发时间分配饼图   |
 | `sample-document.md` | Markdown | 使用指南文档       |
+| `orders.json`         | JSON     | 长订单号和高精度价格 |
 
 ## JSON 功能详解
 
-Mermaid Viewer 支持强大的 JSON 数据展示功能，让你能够直观地浏览和分析 JSON 数据结构。
+点击「示例」中的「JSON 订单示例」，在右侧输入 `orderId`，按 Enter 跳到第二条记录。底部显示 `$.orders[1].orderId`，点击「定位」即可在左侧选中对应的源文。
 
-### JSON 支持特性
+![搜索第二个订单号并定位原文](docs/images/json-search.png)
 
-- **树形展示**：以可折叠的树形结构展示 JSON 数据
-- **智能缩进**：自动格式化 JSON 数据，提高可读性
-- **类型识别**：区分对象、数组、字符串、数字、布尔值等数据类型
-- **搜索定位**：快速定位和查看 JSON 中的关键数据
-- **导出支持**：将 JSON 数据导出为 `.json` 文件
+### 查找、折叠与复制
 
-### JSON 渲染特性
+- 打开 `.json` 文件会进入 JSON 模式。粘贴对象和数组可使用自动模式，检查片段或单个值时可手动切到 JSON。
+- 搜索范围可选「全部」「字段」「值」。按不区分大小写的子串匹配，每个节点计一次。搜索会自动展开折叠的父节点。Enter 和 Shift + Enter 前后切换，Esc 清除搜索。
+- 点击行选中节点，点击箭头展开或折叠。树获得焦点后，可用上下键选行，左右键折叠、展开。右上角按钮可全部展开或折叠。
+- 「复制路径」使用从 0 开始的数组下标。带点号、空格等特殊字符的键使用方括号，例如 `$.orders[1].details["delivery.date"]`。同名重复键可能具有相同的路径，点「定位」可以区分原文中的位置。
+- 「复制值」会复制完整字符串内容，去掉 JSON 外层引号并还原转义。数字保留原始写法，对象和数组按源文复制。长值可点击「展开全文」查看。
+- 校验失败时会显示原因、行号和列号。点击「定位到错误」选中出错位置。预览不会自动改写输入，也不会截掉尾部文字。
 
-| 特性               | 说明                                 |
-| ------------------ | ------------------------------------ |
-| **树形折叠**       | 点击箭头展开/折叠 JSON 对象和数组   |
-| **类型颜色标记**   | 不同数据类型使用不同颜色高亮显示    |
-| **路径显示**       | 鼠标悬停时显示数据在 JSON 中的路径  |
-| **大型 JSON 优化** | 支持超大型 JSON 文件的展示和处理    |
-| **滚动同步**       | 预览面板和编辑器滚动位置同步        |
+### 大文件与历史
 
-### 使用示例
+大 JSON 在支持 Web Worker 的环境中使用本机后台线程解析和格式化，树形预览仅渲染可见行及附近内容。切换文档会取消旧任务并释放索引。大文件仍需将原文与索引装入内存，实际容量取决于设备和数据结构。
 
-1. **直接粘贴 JSON**：将 JSON 代码复制到编辑区，自动识别并展示
-2. **上传 JSON 文件**：点击"上传文件"选择 `.json` 文件
-3. **拖拽上传**：直接将 JSON 文件拖拽到编辑区
-
-### 智能 JSON 检测
-
-自动模式下可以直接粘贴 JSON 对象或数组，也可以打开 `.json` 文件。预览保留编辑器原文。若输入不完整或末尾夹有其他文字，页面会提示检查语法，保留整段输入。只想查看某个片段时，请单独粘贴完整片段。
+- JSON 达到 65,536 个字符时默认关闭源文自动换行。可以用编辑区底部的「自动换行」切换，显示方式不影响导出。
+- 超过 512 KiB 的文本会跳过自动历史记录，仍可保存源文件或导出。取消勾选历史面板中的「自动保存历史」可停止新增自动记录，已有记录会保留。
+- 打开文件夹仅读取当前层，展开时再读取子目录。
 
 ### 导出 JSON
 
@@ -387,7 +387,13 @@ MIT License
 
 ## 更新日志
 
-### 1.0.4（未发布）
+### Mac 独立版 1.1.0
+
+- 新增 JSON 模式、校验和错误定位、字段和值搜索、路径与完整值复制。
+- 大 JSON 使用后台索引、虚拟滚动和按需展示。新增自动历史开关，文件夹按层展开。
+- Mac 版发布标签为 `macOS-1.1.0`。仓库原有 `V1.1.0` 标签保留早期网页版的历史。
+
+本版同时包含 1.0.4 开发阶段的修复。
 
 - 清空收藏或历史前，确认目标列表和条数。保存失败时保留原列表并提示原因。
 - JSON 预览和导出保留数字精度，预览不再改写输入内容。
@@ -403,7 +409,7 @@ MIT License
 - 启用「潮汐」应用图标，更新 Finder 和 Dock 使用的各尺寸图标。
 - 补充 Mac 版下载、安装和首次打开说明。
 
-### v1.2.0
+### 网页版 v1.2.0
 
 - 新增文件夹浏览功能
 - 支持打开本地文件夹，快速浏览和切换文件
@@ -412,14 +418,14 @@ MIT License
 - 点击文件即可加载到编辑器并渲染
 - 注：文件夹浏览功能需要 Chrome 86+ 或 Edge 86+ 浏览器
 
-### v1.1.0
+### 网页版 v1.1.0
 
 - 新增 JSON 数据展示功能
 - 支持 JSON 文件上传和导出
 - 增强智能内容类型识别
 - 优化大型文件处理性能
 
-### v1.0.0
+### 网页版 v1.0.0
 
 - 初始版本发布
 - 支持 Mermaid 图表渲染

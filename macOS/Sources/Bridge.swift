@@ -41,6 +41,10 @@ extension Viewer: WKScriptMessageHandlerWithReply {
                 if mayReplace() { load(text, extensionHint: url.pathExtension.lowercased()) }
             case "replace":
                 if let text = request["text"], mayReplace() { load(text, extensionHint: request["ext"] ?? "") }
+            case "copyText":
+                guard let text = request["text"] else { throw CocoaError(.fileReadCorruptFile) }
+                NSPasteboard.general.clearContents()
+                guard NSPasteboard.general.setString(text, forType: .string) else { throw CocoaError(.fileWriteUnknown) }
             case "export", "copy":
                 guard let encoded = request["data"], let data = Data(base64Encoded: encoded) else {
                     throw CocoaError(.fileReadCorruptFile)

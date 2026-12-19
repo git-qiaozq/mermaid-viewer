@@ -12,8 +12,12 @@
     const native = window.viewerMac;
     const CONFIG = {
         MAX_HISTORY: 30,
+        AUTO_HISTORY_KEY: 'mermaid-viewer-auto-history',
+        AUTO_HISTORY_BYTES: 512 * 1024,
         MAX_FAVORITES: 15,
         JSON_STRING_PREVIEW: 500,
+        JSON_DEBOUNCE: 200,
+        JSON_NO_WRAP_SIZE: 65536,
         DEBOUNCE_DELAY: 500,
         STORAGE_KEY: 'mermaid-viewer-history',
         FAVORITES_KEY: 'mermaid-viewer-favorites',
@@ -33,7 +37,8 @@
         { name: 'ER 图', file: 'er-diagram.mmd', type: 'mermaid' },
         { name: '甘特图', file: 'gantt.mmd', type: 'mermaid' },
         { name: '饼图', file: 'pie-chart.mmd', type: 'mermaid' },
-        { name: '使用指南', file: 'sample-document.md', type: 'markdown' }
+        { name: '使用指南', file: 'sample-document.md', type: 'markdown' },
+        { name: 'JSON 订单示例', file: 'orders.json', type: 'json' }
     ];
 
     // ========================================
@@ -50,6 +55,7 @@
         pendingDelete: null,
         debounceTimer: null,
         renderJob: null,
+        jsonView: null,
         pendingOpen: null,
         mermaidCounter: 0,
         isFullscreen: false,    // 全屏预览模式
@@ -67,7 +73,6 @@
         folderTree: null,            // 目录树根节点
         folderName: '',              // 文件夹名称
         currentSelectedFilePath: '', // 当前选中的文件路径
-        folderSupportCache: new Map(), // 目录是否包含支持文件的缓存
         currentDocumentDirHandle: null, // 当前文档所在目录句柄（用于解析相对资源）
         localAssets: new Map()       // 预览 Blob URL 对应的本地图片文件
     };
@@ -177,7 +182,24 @@
         // 加载历史记录
         loadHistory();
         switchTab(state.currentTab);
+        const automatic = document.getElementById('auto-history');
+        function loadHistorySetting() {
+            try {
+                automatic.checked = localStorage.getItem(CONFIG.AUTO_HISTORY_KEY) !== 'off';
+            } catch {
+                automatic.checked = false;
+            }
+        }
+        loadHistorySetting();
+        automatic.addEventListener('change', () => {
+            try {
+                localStorage.setItem(CONFIG.AUTO_HISTORY_KEY, automatic.checked ? 'on' : 'off');
+            } catch {
+                showToast('历史设置仅对当前页面生效', 'info');
+            }
+        });
         window.addEventListener('storage', event => {
+            if (!event.key || event.key === CONFIG.AUTO_HISTORY_KEY) loadHistorySetting();
             if (!event.key || [CONFIG.STORAGE_KEY, CONFIG.FAVORITES_KEY].includes(event.key)) {
                 loadFavorites();
                 loadHistory();
@@ -200,7 +222,7 @@
         initTOC();
 
         native?.attach({
-            elements, state, showToast, detectContentType, handleInputChange, handleModeChange,
+            elements, state, showToast, handleInputChange, handleModeChange, modeForExtension, focusJsonSearch,
             openFolder, renderFileList, closeHistory, exitFullscreen,
             initTheme, initMermaid, magnifyPreview
         });
@@ -496,6 +518,9 @@
 
         // 文件上传
         elements.fileInput.addEventListener('change', handleFileUpload);
+        document.getElementById('json-wrap-toggle').addEventListener('change', event => {
+            elements.codeInput.classList.toggle('json-nowrap', !event.target.checked);
+        });
 
         // 上传按钮点击
         document.getElementById('btn-upload').addEventListener('click', () => {
@@ -661,7 +686,10 @@
         const content = elements.codeInput.value;
 
         // 更新字符计数
-        elements.charCount.textContent = `${content.length} 字符`;
+        const autoHistory = document.getElementById('auto-history').checked;
+        const large = content.length > CONFIG.AUTO_HISTORY_BYTES ||
+            (content.length > CONFIG.AUTO_HISTORY_BYTES / 3 && new Blob([content]).size > CONFIG.AUTO_HISTORY_BYTES);
+        elements.charCount.textContent = `${content.length} 字符` + (autoHistory && large ? ' · 大文件未自动记录' : '');
 
         // 检测内容类型
         const detectedType = detectContentType(content);
@@ -669,9 +697,34 @@
 
         // 输入、文件切换和主题变化都会创建独立任务。导出时可以提前启动同一任务。
         clearTimeout(state.debounceTimer);
-        const job = { content, type: detectedType, directory: state.currentDocumentDirHandle };
+        if (detectedType === 'json' && state.renderJob?.type === 'json' && state.renderJob.content === content) {
+            const current = state.renderJob;
+            if (!current.promise) state.debounceTimer = setTimeout(() => startRender(current), CONFIG.JSON_DEBOUNCE);
+            return;
+        }
+        state.renderJob?.controller.abort();
+        state.jsonView?.dispose();
+        state.jsonView = null;
+        const json = detectedType === 'json' && Boolean(content.trim());
+        const status = document.getElementById('json-status');
+        status.textContent = json ? '校验中…' : '';
+        status.className = '';
+        status.removeAttribute('title');
+        elements.previewWrapper.classList.toggle('json-active', json);
+        const wrap = document.getElementById('json-wrap');
+        const toggle = document.getElementById('json-wrap-toggle');
+        wrap.hidden = !json || content.length < CONFIG.JSON_NO_WRAP_SIZE;
+        if (wrap.hidden) toggle.checked = false;
+        elements.codeInput.classList.toggle('json-nowrap', !wrap.hidden && !toggle.checked);
+        const job = { content, type: detectedType, large, directory: state.currentDocumentDirHandle, controller: new AbortController() };
         state.renderJob = job;
-        state.debounceTimer = setTimeout(() => startRender(job), CONFIG.DEBOUNCE_DELAY);
+        if (json) {
+            hideTOC();
+            elements.previewContent.replaceChildren();
+            state.panOffset = { x: 0, y: 0 };
+            applyTransform();
+        }
+        state.debounceTimer = setTimeout(() => startRender(job), json ? CONFIG.JSON_DEBOUNCE : CONFIG.DEBOUNCE_DELAY);
     }
 
     function startRender(job) {
@@ -795,9 +848,6 @@
         if (job !== state.renderJob) return false;
         const { content, type } = job;
         cleanupLocalAssetUrls();
-        removeJSONScrollSync();
-        jsonLazyData.clear();
-        jsonNodeIdCounter = 0;
         if (!content.trim()) {
             showEmptyState();
             return false;
@@ -807,17 +857,20 @@
             if (type === 'mermaid') {
                 await renderMermaid(job);
             } else if (type === 'json') {
-                renderJSON(content);
+                await renderJSON(job);
             } else {
                 await renderMarkdown(job);
             }
             if (job !== state.renderJob) return false;
-            saveToHistory(content, type);
+            if (!job.large && document.getElementById('auto-history').checked) {
+                saveToHistory(content, type);
+            }
             return true;
         } catch (error) {
             if (job === state.renderJob) {
                 hideTOC();
-                showError(error.message || '渲染失败');
+                if (type === 'json') showJSONError(error);
+                else showError(error.message || '渲染失败');
             }
             return false;
         }
@@ -852,258 +905,87 @@
     // ========================================
     // 渲染 JSON
     // ========================================
-    function renderJSON(content) {
-        let documentData;
-        try {
-            documentData = JsonSource.parse(content);
-        } catch (error) {
-            throw new Error('JSON 解析失败，请检查语法和末尾的多余内容。' + error.message);
-        }
-
-        const warning = documentData.duplicateKeys
-            ? '<p class="json-warning">检测到重复键，预览和导出会保留所有同名字段。</p>' : '';
-        const html = buildJSONTree(documentData.root, null, true);
-        elements.previewContent.innerHTML = `
-            <div class="json-preview">
-                ${warning}
-                <div class="json-tree">${html}</div>
-            </div>
-        `;
-        bindJSONFoldEvents();
-        hideTOC();
-        setupJSONScrollSync();
-    }
-
-    /**
-     * 设置 JSON 预览和输入框的滚动同步
-     */
-    function setupJSONScrollSync() {
-        // 移除旧的滚动监听器
-        if (state.jsonScrollHandler) {
-            elements.previewWrapper.removeEventListener('scroll', state.jsonScrollHandler);
-            elements.codeInput.removeEventListener('scroll', state.inputScrollHandler);
-        }
-        
-        // 标记是否正在同步滚动，防止循环触发
-        let isSyncing = false;
-        
-        // 预览区滚动时同步输入框
-        state.jsonScrollHandler = (e) => {
-            if (isSyncing) return;
-            isSyncing = true;
-            
-            const previewWrapper = elements.previewWrapper;
-            const input = elements.codeInput;
-            
-            // 计算滚动比例
-            const scrollRatio = previewWrapper.scrollTop / (previewWrapper.scrollHeight - previewWrapper.clientHeight || 1);
-            
-            // 应用到输入框
-            input.scrollTop = scrollRatio * (input.scrollHeight - input.clientHeight);
-            
-            setTimeout(() => { isSyncing = false; }, 10);
-        };
-        
-        // 输入框滚动时同步预览区
-        state.inputScrollHandler = (e) => {
-            if (isSyncing) return;
-            isSyncing = true;
-            
-            const previewWrapper = elements.previewWrapper;
-            const input = elements.codeInput;
-            
-            // 计算滚动比例
-            const scrollRatio = input.scrollTop / (input.scrollHeight - input.clientHeight || 1);
-            
-            // 应用到预览区
-            previewWrapper.scrollTop = scrollRatio * (previewWrapper.scrollHeight - previewWrapper.clientHeight);
-            
-            setTimeout(() => { isSyncing = false; }, 10);
-        };
-        
-        // 绑定事件
-        elements.previewWrapper.addEventListener('scroll', state.jsonScrollHandler);
-        elements.codeInput.addEventListener('scroll', state.inputScrollHandler);
-        
-        // 标记当前是 JSON 模式
-        state.isJSONMode = true;
-    }
-    
-    /**
-     * 移除 JSON 滚动同步
-     */
-    function removeJSONScrollSync() {
-        if (state.jsonScrollHandler) {
-            elements.previewWrapper.removeEventListener('scroll', state.jsonScrollHandler);
-            state.jsonScrollHandler = null;
-        }
-        if (state.inputScrollHandler) {
-            elements.codeInput.removeEventListener('scroll', state.inputScrollHandler);
-            state.inputScrollHandler = null;
-        }
-        state.isJSONMode = false;
-    }
-
-    // JSON 懒加载配置
-    const JSON_LAZY_CONFIG = {
-        maxInitialDepth: 2,      // 初始展开的最大深度
-        lazyLoadThreshold: 100,  // 子节点超过此数量时启用懒加载
-        batchSize: 50            // 每次懒加载的批次大小
-    };
-    
-    const jsonLazyData = new Map();
-    let jsonNodeIdCounter = 0;
-
-    function buildJSONTree(data, key, isLast, depth = 0) {
-        const comma = isLast ? '' : '<span class="json-comma">,</span>';
-        const keyHtml = key === null ? '' :
-            `<span class="json-key">${escapeHtml(key)}</span><span class="json-colon">: </span>`;
-
-        if (typeof data === 'string') {
-            const type = data.startsWith('"') ? 'string' : data === 'null' ? 'null'
-                : data === 'true' || data === 'false' ? 'boolean' : 'number';
-            if (type === 'string' && data.length > CONFIG.JSON_STRING_PREVIEW + 2) {
-                const id = `json-text-${jsonNodeIdCounter++}`;
-                jsonLazyData.set(id, data);
-                const preview = escapeHtml(data.slice(0, CONFIG.JSON_STRING_PREVIEW + 1));
-                return `<div class="json-line">${keyHtml}<span class="json-string">${preview}…"
-                    <button class="json-expand" data-full-text="${id}">展开全文</button></span>${comma}</div>`;
-            }
-            const value = `<span class="json-${type}">${escapeHtml(data)}</span>`;
-            return `<div class="json-line">${keyHtml}${value}${comma}</div>`;
-        }
-
-        const isObject = !Array.isArray(data);
-        const items = isObject ? data.entries : data;
-        const [open, close, brace] = isObject ? ['{', '}', 'json-brace'] : ['[', ']', 'json-bracket'];
-        if (!items.length) {
-            return `<div class="json-line">${keyHtml}<span class="${brace}">${open}${close}</span>${comma}</div>`;
-        }
-
-        const lazy = depth >= JSON_LAZY_CONFIG.maxInitialDepth || items.length > JSON_LAZY_CONFIG.lazyLoadThreshold;
-        const nodeId = `json-node-${jsonNodeIdCounter++}`;
-        if (lazy) jsonLazyData.set(nodeId, { items, depth, isObject });
-        const childrenHtml = lazy ? '' : items.map((item, index) => {
-            const [name, value] = isObject ? item : [null, item];
-            return buildJSONTree(value, name, index === items.length - 1, depth + 1);
-        }).join('');
-
-        return `
-            <div class="json-node ${isObject ? 'json-object' : 'json-array'}" id="${nodeId}">
-                <div class="json-line json-collapsible" data-expanded="${!lazy}" data-lazy="${lazy}">
-                    <span class="json-fold-btn">
-                        <svg class="json-fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <polyline points="6 9 12 15 18 9"/>
-                        </svg>
-                    </span>
-                    ${keyHtml}<span class="${brace}">${open}</span>
-                    <span class="json-preview-hint">${items.length} ${isObject ? '个字段' : '项'}</span>
-                </div>
-                <div class="json-children" style="${lazy ? 'display:none' : ''}">${childrenHtml}</div>
-                <div class="json-line"><span class="${brace}">${close}</span>${comma}</div>
-            </div>
-        `;
-    }
-
-    /**
-     * 使用事件委托，支持懒加载的节点
-     */
-    function bindJSONFoldEvents() {
-        elements.previewContent.querySelector('.json-tree').addEventListener('click', event => {
-            const expand = event.target.closest('.json-expand');
-            if (expand) {
-                const id = expand.dataset.fullText;
-                if (jsonLazyData.has(id)) expand.parentElement.textContent = jsonLazyData.get(id);
-                jsonLazyData.delete(id);
-                return;
-            }
-            const line = event.target.closest('.json-collapsible');
-            if (line) toggleJSONFold(line);
+    async function renderJSON(job) {
+        const index = await JsonSource.process('parse', job.content, job.controller.signal);
+        if (state.renderJob !== job) return;
+        const status = document.getElementById('json-status');
+        status.className = 'valid';
+        status.textContent = '校验通过';
+        status.title = `${index.count.toLocaleString()} 个节点`;
+        state.jsonView = JsonView.mount({
+            host: elements.previewContent, input: elements.codeInput, text: job.content, index,
+            zoom: state.currentZoom, previewLength: CONFIG.JSON_STRING_PREVIEW,
+            copyText, locate: locateSource
         });
     }
-    
-    
-    /**
-     * 懒加载子节点内容
-     */
-    function lazyLoadJSONChildren(lineEl, node, children) {
-        const storedData = jsonLazyData.get(node.id);
-        if (!storedData) return;
-        const { items, depth, isObject } = storedData;
-        jsonLazyData.delete(node.id);
-        renderBatch(items, children, depth, isObject);
 
-        // 标记已加载
-        lineEl.dataset.lazy = 'loaded';
-    }
-    
-    /**
-     * 分批渲染节点
-     */
-    function renderBatch(items, container, depth, isObject) {
-        const batchSize = JSON_LAZY_CONFIG.batchSize;
-        const job = state.renderJob;
-        let currentIndex = 0;
-        
-        function renderNextBatch() {
-            if (!container.isConnected || state.renderJob !== job) return;
-            const fragment = document.createDocumentFragment();
-            const end = Math.min(currentIndex + batchSize, items.length);
-            
-            for (let i = currentIndex; i < end; i++) {
-                const [key, value] = isObject ? items[i] : [null, items[i]];
-                const isLast = i === items.length - 1;
-                const html = buildJSONTree(value, key, isLast, depth + 1);
-                
-                const temp = document.createElement('div');
-                temp.innerHTML = html;
-                while (temp.firstChild) {
-                    fragment.appendChild(temp.firstChild);
-                }
+    async function copyText(text, label) {
+        try {
+            if (native) {
+                if (!await native.request('copyText', { text })) return;
+            } else {
+                if (!navigator.clipboard?.writeText) throw new Error('浏览器不可用，请允许访问剪贴板');
+                await navigator.clipboard.writeText(text);
             }
-            
-            container.appendChild(fragment);
-            currentIndex = end;
-            
-            // 如果还有更多项，使用 requestIdleCallback 或 setTimeout 继续
-            if (currentIndex < items.length) {
-                if (window.requestIdleCallback) {
-                    requestIdleCallback(renderNextBatch, { timeout: 100 });
-                } else {
-                    setTimeout(renderNextBatch, 0);
-                }
-            }
+            showToast('已复制' + label, 'success');
+        } catch (error) {
+            showToast('复制失败：' + error.message, 'error');
         }
-        
-        renderNextBatch();
     }
 
-    /**
-     * 切换 JSON 节点展开/折叠状态
-     */
-    function toggleJSONFold(lineEl) {
-        const isExpanded = lineEl.dataset.expanded === 'true';
-        const node = lineEl.closest('.json-node');
-        // 使用 :scope 选择器确保只选中直接子元素
-        const children = node.querySelector(':scope > .json-children');
-        
-        if (!children) return;
-        
-        if (isExpanded) {
-            // 折叠
-            lineEl.dataset.expanded = 'false';
-            children.style.display = 'none';
-            lineEl.classList.add('is-collapsed');
-        } else {
-            // 展开 - 检查是否需要懒加载
-            if (lineEl.dataset.lazy === 'true') {
-                lazyLoadJSONChildren(lineEl, node, children);
-            }
-            // 展开
-            lineEl.dataset.expanded = 'true';
-            children.style.display = 'block';
-            lineEl.classList.remove('is-collapsed');
+    function focusJsonSearch() {
+        if (!state.jsonView) return false;
+        state.jsonView.focusSearch();
+        return true;
+    }
+
+    function locateSource(start, end) {
+        if (state.isFullscreen) exitFullscreen();
+        const input = elements.codeInput;
+        const lineStart = start ? input.value.lastIndexOf('\n', start - 1) + 1 : 0;
+        // Very long unwrapped lines can exceed the layout engine's scroll width.
+        if (input.classList.contains('json-nowrap') && start - lineStart > 900000) {
+            document.getElementById('json-wrap-toggle').checked = true;
+            input.classList.remove('json-nowrap');
         }
+        input.focus();
+        input.setSelectionRange(start, end, 'backward');
+        // A textarea wraps differently from a div, especially for minified JSON.
+        const mirror = input.cloneNode(false);
+        mirror.removeAttribute('id');
+        mirror.removeAttribute('placeholder');
+        mirror.style.cssText = 'position:fixed;visibility:hidden;height:0;min-height:0;overflow:hidden';
+        mirror.style.width = input.clientWidth + 'px';
+        mirror.value = input.value.slice(0, start) + '|';
+        document.body.append(mirror);
+        input.scrollTop = mirror.scrollHeight - input.clientHeight / 2 - parseFloat(getComputedStyle(input).lineHeight);
+        if (input.classList.contains('json-nowrap')) {
+            mirror.style.width = '36px';
+            mirror.value = input.value.slice(lineStart, start);
+            input.scrollLeft = mirror.scrollWidth - input.clientWidth / 2;
+        }
+        mirror.remove();
+    }
+
+    function showJSONError(error) {
+        const status = document.getElementById('json-status');
+        status.className = 'invalid';
+        status.textContent = '校验失败';
+        if (error.offset === undefined) return showError(error.message);
+        const { offset, line, column } = error;
+        const text = elements.codeInput.value;
+        const from = Math.max(0, offset - 32, text.lastIndexOf('\n', offset - 1) + 1);
+        const before = text.slice(from, offset);
+        const after = text.slice(offset, offset + 50).split('\n')[0];
+        const problem = String.fromCodePoint(after.codePointAt(0) ?? 32);
+        elements.previewContent.innerHTML = `
+            <div class="error-message json-error">
+                <strong>JSON 格式错误 · 第 ${line} 行，第 ${column} 列</strong>
+                <p>${escapeHtml(error.message)}</p>
+                <pre>${escapeHtml(before)}<mark>${escapeHtml(problem)}</mark>${escapeHtml(after.slice(problem.length))}</pre>
+                <button class="upload-btn" id="json-locate-error">定位到错误</button>
+            </div>`;
+        document.getElementById('json-locate-error').onclick = () => locateSource(offset, offset + problem.length);
     }
 
     // ========================================
@@ -1278,16 +1160,25 @@
     // ========================================
     // 模式切换
     // ========================================
+    function modeForExtension(ext) {
+        if (ext === 'json') return 'json';
+        if (ext === 'md' || ext === 'markdown') return 'markdown';
+        if (ext === 'mmd' || ext === 'mermaid') return 'mermaid';
+        return 'auto';
+    }
+
     function handleModeChange(mode) {
         state.mode = mode;
 
         // 更新按钮状态
         document.querySelectorAll('.mode-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.mode === mode);
+            btn.setAttribute('aria-pressed', btn.dataset.mode === mode);
         });
 
         // 重新渲染
         handleInputChange();
+        if (native) native.request('type', { type: state.renderJob.type });
     }
 
     // ========================================
@@ -1398,7 +1289,7 @@
             state.currentSelectedFilePath = folderFile?.path || '';
             if (state.folderTree) renderFileList();
             elements.codeInput.value = content;
-            handleInputChange();
+            handleModeChange(modeForExtension(ext));
             showToast('已加载：' + label, 'success');
         } catch (error) {
             if (state.pendingOpen === operation) showToast('加载失败：' + error.message, 'error');
@@ -2037,9 +1928,14 @@
         }
 
         try {
-            let output = content;
-            if (raw) JsonSource.validate(content);
-            else output = JsonSource.format(content);
+            if (detectContentType(content) !== 'json') {
+                showToast('请先切换到 JSON 模式', 'info');
+                return;
+            }
+            if (!await prepareExport()) return;
+            const job = state.renderJob;
+            const output = raw ? content : await JsonSource.process('format', content, job.controller.signal, true);
+            if (job !== state.renderJob) return;
 
             const blob = new Blob([output], { type: 'application/json;charset=utf-8' });
             const defaultFilename = `data-${formatDateForFilename()}.json`;
@@ -2053,7 +1949,7 @@
                 showToast('JSON 文件导出成功', 'success');
             }
         } catch (error) {
-            showToast('JSON 导出失败，请检查完整内容。' + error.message, 'error');
+            showToast(error.name === 'AbortError' ? '文档已改变，请重新导出' : 'JSON 导出失败：' + error.message, 'error');
         }
     }
 
@@ -2064,6 +1960,11 @@
     function zoomAt(zoom, x, y, dx = 0, dy = 0) {
         if (![zoom, x, y, dx, dy].every(Number.isFinite)) return;
         const next = Math.max(CONFIG.ZOOM_MIN, Math.min(CONFIG.ZOOM_MAX, zoom));
+        if (state.jsonView) {
+            state.currentZoom = next;
+            applyZoom();
+            return;
+        }
         const ratio = next / state.currentZoom;
         const rect = elements.previewContent.getBoundingClientRect();
         state.panOffset.x += (x - rect.left) * (1 - ratio) + dx;
@@ -2089,6 +1990,7 @@
     }
 
     function applyZoom() {
+        state.jsonView?.setZoom(state.currentZoom);
         applyTransform();
         elements.zoomLevel.textContent = `${Math.round(state.currentZoom * 100)}%`;
     }
@@ -2109,8 +2011,9 @@
 
         // 双击预览区切换全屏（作为 F 键的替代方案）
         wrapper.addEventListener('dblclick', (e) => {
+            if (e.target.closest('.json-preview')) return;
             // 如果双击的是按钮等交互元素，不切换全屏
-            if (e.target.closest('button, a, input')) return;
+            if (e.target.closest('button, a, input, select')) return;
             toggleFullscreen();
         });
 
@@ -2123,7 +2026,7 @@
             if (e.target.closest('button, a, input')) return;
             
             // 如果点击的是 JSON 折叠元素，不启动拖拽
-            if (e.target.closest('.json-collapsible')) return;
+            if (e.target.closest('.json-preview')) return;
 
             // 移除输入元素的焦点，以便快捷键能正常工作
             if (document.activeElement && document.activeElement !== document.body) {
@@ -2202,6 +2105,7 @@
             const previewTouches = e => Array.from(e.touches).filter(t => wrapper.contains(t.target));
             wrapper.addEventListener('touchstart', e => updateTouches(previewTouches(e), false));
             wrapper.addEventListener('touchmove', e => {
+                if (state.jsonView && e.touches.length === 1) return;
                 if (e.cancelable) e.preventDefault();
                 updateTouches(previewTouches(e), true);
             }, { passive: false });
@@ -2284,6 +2188,7 @@
         
         // 监听左侧输入框滚动 -> 同步到右侧预览区
         codeInput.addEventListener('scroll', () => {
+            if (state.jsonView) return;
             if (!state.syncScrollEnabled || state.isSyncScrolling) return;
             
             state.isSyncScrolling = true;
@@ -2298,6 +2203,7 @@
         
         // 监听右侧预览区滚动 -> 同步到左侧输入框
         previewWrapper.addEventListener('scroll', () => {
+            if (state.jsonView) return;
             if (!state.syncScrollEnabled || state.isSyncScrolling) return;
             
             state.isSyncScrolling = true;
@@ -2680,10 +2586,11 @@
     function loadFromHistory(id) {
         const item = state.history.find(h => h.id === id);
         if (item) {
-            if (native) return native.request('replace', { text: item.content });
+            const ext = { markdown: 'md', json: 'json', mermaid: 'mmd' }[item.type] || '';
+            if (native) return native.request('replace', { text: item.content, ext });
             clearCurrentDocumentContext();
             elements.codeInput.value = item.content;
-            handleInputChange();
+            handleModeChange(modeForExtension(ext));
             closeHistory();
             showToast('已加载历史记录', 'info');
         }
@@ -2794,10 +2701,11 @@
     function loadFromFavorites(id) {
         const item = state.favorites.find(f => f.id === id);
         if (item) {
-            if (native) return native.request('replace', { text: item.content });
+            const ext = { markdown: 'md', json: 'json', mermaid: 'mmd' }[item.type] || '';
+            if (native) return native.request('replace', { text: item.content, ext });
             clearCurrentDocumentContext();
             elements.codeInput.value = item.content;
-            handleInputChange();
+            handleModeChange(modeForExtension(ext));
             closeHistory();
             showToast('已加载收藏', 'info');
         }
@@ -3177,7 +3085,7 @@
         
         // 检查是否是输入元素（INPUT、TEXTAREA）
         const tagName = activeElement.tagName.toUpperCase();
-        if (tagName === 'INPUT' || tagName === 'TEXTAREA') {
+        if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') {
             return true;
         }
         
@@ -3200,6 +3108,12 @@
                 const confirm = document.getElementById('btn-delete-favorite-confirm');
                 (document.activeElement === cancel ? confirm : cancel).focus();
             }
+            return;
+        }
+
+        if (e.key === 'Escape' && e.target.id === 'json-search') return;
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f' && focusJsonSearch()) {
+            e.preventDefault();
             return;
         }
 
@@ -3341,7 +3255,6 @@
             state.folderName = dirHandle.name;
             if (!native) state.currentDocumentDirHandle = null;
             state.currentSelectedFilePath = '';
-            state.folderSupportCache = new Map();
             state.folderTree = createDirectoryNode(dirHandle.name, dirHandle, '');
 
             // 加载根目录第一层内容
@@ -3405,39 +3318,6 @@
     }
 
     /**
-     * 检查目录中是否存在支持文件
-     */
-    async function directoryHasSupportedContent(dirHandle, dirPath) {
-        if (state.folderSupportCache.has(dirPath)) {
-            return state.folderSupportCache.get(dirPath);
-        }
-
-        let hasSupportedContent = false;
-
-        try {
-            for await (const entry of dirHandle.values()) {
-                if (entry.kind === 'file' && isSupportedFile(entry.name)) {
-                    hasSupportedContent = true;
-                    break;
-                }
-
-                if (entry.kind === 'directory') {
-                    const childPath = joinNodePath(dirPath, entry.name);
-                    if (await directoryHasSupportedContent(entry, childPath)) {
-                        hasSupportedContent = true;
-                        break;
-                    }
-                }
-            }
-        } catch (error) {
-            console.error('检查目录内容失败:', error);
-        }
-
-        state.folderSupportCache.set(dirPath, hasSupportedContent);
-        return hasSupportedContent;
-    }
-
-    /**
      * 按需加载目录直接子项
      */
     async function loadDirectoryChildren(directoryNode) {
@@ -3460,11 +3340,6 @@
                     }
 
                     childNodes.push(createFileNode(entry.name, entry, childPath, directoryNode.handle));
-                    continue;
-                }
-
-                const hasSupportedContent = native || await directoryHasSupportedContent(entry, childPath);
-                if (!hasSupportedContent) {
                     continue;
                 }
 

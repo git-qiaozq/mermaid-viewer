@@ -168,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         action(edit, "全选", "a", "selectAll:")
         command(edit, "复制图表", "c", "copy", shift)
         command(edit, "查找…", "f", "find")
+        command(edit, "搜索 JSON 字段或值…", "f", "json-search", shift)
 
         let view = menu("显示")
         command(view, "显示或隐藏编辑器", "b", "fullscreen")

@@ -6,7 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mermaid Viewer - 本地图表展示工具</title>
     <link rel="stylesheet" href="css/highlight-dark.min.css">
-    <link rel="stylesheet" href="css/style.css?v=6">
+    <link rel="stylesheet" href="css/style.css?v=7">
+    <link rel="stylesheet" href="css/json.css">
 </head>
 
 <body>
@@ -78,6 +79,13 @@
                                 <span>使用指南</span>
                             </button>
                         </div>
+                        <div class="dropdown-divider"></div>
+                        <div class="dropdown-section">
+                            <button class="dropdown-item" data-example="orders.json">
+                                <span class="dropdown-item-icon">{ }</span>
+                                <span>JSON 订单示例</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -105,6 +113,12 @@
                             <path d="M9 9h1M9 13h6M9 17h6" />
                         </svg>
                         <span>Markdown</span>
+                    </button>
+                    <button class="mode-btn" data-mode="json" title="JSON 模式" aria-label="JSON 模式">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <path d="M9 3H8a2 2 0 0 0-2 2v4q0 3-3 3 3 0 3 3v4a2 2 0 0 0 2 2h1M15 3h1a2 2 0 0 1 2 2v4q0 3 3 3-3 0-3 3v4a2 2 0 0 1-2 2h-1"/>
+                        </svg>
+                        <span>JSON</span>
                     </button>
                 </div>
             </div>
@@ -252,7 +266,7 @@
                     </div>
                 </div>
                 <div class="editor-wrapper">
-                    <textarea id="code-input" class="code-editor" placeholder="在此输入 Mermaid 代码或 Markdown 内容...
+                    <textarea id="code-input" class="code-editor" aria-label="编辑源文" placeholder="在此输入 Mermaid、Markdown 或 JSON 内容...
 
 示例 Mermaid 流程图:
 graph TD
@@ -274,6 +288,9 @@ console.log('Hello World');
 ```"></textarea>
                     <div class="editor-footer">
                         <span class="char-count">0 字符</span>
+                        <label id="json-wrap" hidden title="只调整源文显示，不会修改文件">
+                            <input type="checkbox" id="json-wrap-toggle">自动换行
+                        </label>
                         <span class="detected-type">自动检测</span>
                     </div>
                 </div>
@@ -304,7 +321,7 @@ console.log('Hello World');
             <!-- 右侧预览区 -->
             <section class="preview-panel">
                 <div class="panel-header">
-                    <h2>预览</h2>
+                    <h2>预览 <span id="json-status" role="status"></span></h2>
                     <div class="panel-actions">
                         <button class="zoom-btn" id="btn-zoom-out" title="缩小">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -435,6 +452,9 @@ console.log('Hello World');
                 </div>
             </div>
             <div class="history-footer">
+                <label class="history-auto" title="超过 512 KiB 的内容不会自动写入历史。关闭后保留已有记录。">
+                    <input type="checkbox" id="auto-history" checked>自动保存历史
+                </label>
                 <button class="history-clear-btn" id="btn-history-clear">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path
@@ -543,6 +563,10 @@ console.log('Hello World');
                             <span class="help-keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span>
                             <span class="help-desc">保存到历史记录</span>
                         </div>
+                        <div class="help-item">
+                            <span class="help-keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></span>
+                            <span class="help-desc">搜索 JSON 字段或值</span>
+                        </div>
                     </div>
                     <div class="help-section">
                         <h4>导出</h4>
@@ -585,12 +609,59 @@ console.log('Hello World');
         </div>
     </div>
 
+    <template id="json-template">
+        <section class="json-preview" aria-label="JSON 预览">
+            <div class="json-tools">
+                <div class="json-search-box">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/>
+                    </svg>
+                    <input type="search" id="json-search" aria-label="搜索 JSON" placeholder="搜索字段或值"
+                        autocomplete="off" spellcheck="false" title="搜索 JSON（Ctrl / ⌘ + Shift + F），回车查找下一处">
+                    <span class="json-count" role="status"></span>
+                </div>
+                <select id="json-scope" aria-label="搜索范围">
+                    <option value="all">全部</option>
+                    <option value="key">字段</option>
+                    <option value="value">值</option>
+                </select>
+                <button type="button" id="json-prev" aria-label="上一处" title="上一处 (Shift + Enter)" disabled>
+                    <svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
+                </button>
+                <button type="button" id="json-next" aria-label="下一处" title="下一处 (Enter)" disabled>
+                    <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <span class="json-divider"></span>
+                <button type="button" id="json-open" aria-label="全部展开" title="全部展开">
+                    <svg viewBox="0 0 24 24"><path d="m7 8 5-5 5 5M7 16l5 5 5-5M4 12h16"/></svg>
+                </button>
+                <button type="button" id="json-fold" aria-label="全部折叠" title="全部折叠">
+                    <svg viewBox="0 0 24 24"><path d="m7 3 5 5 5-5M7 21l5-5 5 5M4 12h16"/></svg>
+                </button>
+            </div>
+            <div class="json-tree" tabindex="0" aria-label="JSON 数据树">
+                <div class="json-space"><div class="json-window"></div></div>
+            </div>
+            <div class="json-detail" hidden>
+                <button class="json-close" title="收起全文" aria-label="收起全文">×</button>
+                <pre class="json-full"></pre>
+            </div>
+            <div class="json-pathbar">
+                <code class="json-path" dir="ltr"></code>
+                <button id="json-source" title="定位到左侧源文">定位</button>
+                <button id="json-copy-path">复制路径</button>
+                <button id="json-copy-value">复制值</button>
+            </div>
+        </section>
+    </template>
+
     <!-- JavaScript 文件 -->
     <script src="js/mermaid.min.js"></script>
     <script src="js/marked.min.js"></script>
     <script src="js/highlight.min.js"></script>
-    <script src="js/json-source.js"></script>
-    <script src="js/app.js?v=24"></script>
+    <script src="js/json-source.js?v=2"></script>
+    <script src="js/json-view.js"></script>
+    <script src="js/app.js?v=25"></script>
 </body>
 
 </html>

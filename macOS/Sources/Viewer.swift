@@ -9,8 +9,12 @@ final class Viewer: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private(set) var fileURL: URL?
     private var original = "" {
         didSet {
-            normalizedOriginal = original.replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
+            if original.utf8.contains(13) {
+                normalizedOriginal = original.replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+            } else {
+                normalizedOriginal = original
+            }
         }
     }
     private var normalizedOriginal = ""

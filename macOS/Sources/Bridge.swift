@@ -24,8 +24,13 @@ extension Viewer: WKScriptMessageHandlerWithReply {
                 return
             case "select":
                 let url = try Files.child(path, of: folder)
-                let text = try Files.read(url)
-                if mayReplace() { load(text, url: url, path: path) }
+                // Selecting the current document must never replace an unsaved edit.
+                if url == fileURL {
+                    refreshIfNeeded()
+                } else if mayReplace() {
+                    // The save dialog can change the destination file before returning.
+                    load(try Files.read(url), url: url, path: path)
+                }
             case "image":
                 let url = try Files.child(path, of: fileURL?.deletingLastPathComponent())
                 replyHandler(try Files.image(url), nil)
@@ -33,9 +38,9 @@ extension Viewer: WKScriptMessageHandlerWithReply {
             case "example":
                 let url = try Files.child(path, of: Files.resources.appendingPathComponent("examples"))
                 let text = try Files.read(url)
-                if mayReplace() { load(text) }
+                if mayReplace() { load(text, extensionHint: url.pathExtension.lowercased()) }
             case "replace":
-                if let text = request["text"], mayReplace() { load(text) }
+                if let text = request["text"], mayReplace() { load(text, extensionHint: request["ext"] ?? "") }
             case "export", "copy":
                 guard let encoded = request["data"], let data = Data(base64Encoded: encoded) else {
                     throw CocoaError(.fileReadCorruptFile)

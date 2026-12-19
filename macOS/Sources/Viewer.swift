@@ -118,8 +118,8 @@ final class Viewer: NSObject, NSWindowDelegate, WKNavigationDelegate {
         }
     }
 
-    private func display() {
-        send("load", ["text": content, "path": selection, "ext": fileURL?.pathExtension.lowercased() ?? "",
+    private func display(extensionHint: String = "") {
+        send("load", ["text": content, "path": selection, "ext": fileURL?.pathExtension.lowercased() ?? extensionHint,
                       "name": fileURL?.lastPathComponent ?? ""])
     }
 
@@ -135,12 +135,12 @@ final class Viewer: NSObject, NSWindowDelegate, WKNavigationDelegate {
         }
     }
 
-    func load(_ text: String, url: URL? = nil, path: String = "") {
+    func load(_ text: String, url: URL? = nil, path: String = "", extensionHint: String = "") {
         original = text
         content = text
         selection = path
         associate(url)
-        display()
+        display(extensionHint: extensionHint)
     }
 
     func setType(_ type: String) {
@@ -199,7 +199,7 @@ final class Viewer: NSObject, NSWindowDelegate, WKNavigationDelegate {
             original = text
             if url != fileURL { selection = "" }
             associate(url)
-            send("saved", ["name": url.lastPathComponent, "path": selection])
+            send("saved", ["name": url.lastPathComponent, "path": selection, "ext": url.pathExtension.lowercased()])
             return true
         } catch {
             NSApp.presentError(error)

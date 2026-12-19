@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mermaid Viewer - 本地图表展示工具</title>
     <link rel="stylesheet" href="css/highlight-dark.min.css">
-    <link rel="stylesheet" href="css/style.css?v=5">
+    <link rel="stylesheet" href="css/style.css?v=6">
 </head>
 
 <body>
@@ -163,7 +163,11 @@
                             <div class="dropdown-section-title">JSON 导出</div>
                             <button class="dropdown-item" id="btn-export-json">
                                 <span class="dropdown-item-icon">📋</span>
-                                <span>导出 .json 文件</span>
+                                <span>导出格式化 JSON</span>
+                            </button>
+                            <button class="dropdown-item" id="btn-export-json-raw">
+                                <span class="dropdown-item-icon">📄</span>
+                                <span>导出 JSON 原文</span>
                             </button>
                         </div>
                         <!-- 无内容提示 -->
@@ -436,7 +440,7 @@ console.log('Hello World');
                         <path
                             d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                     </svg>
-                    清空历史
+                    <span id="history-clear-label">清空收藏</span>
                 </button>
             </div>
         </aside>
@@ -497,8 +501,9 @@ console.log('Hello World');
             </div>
         </div>
 
-        <!-- 删除收藏确认弹窗 -->
-        <div class="modal-overlay" id="delete-favorite-modal">
+        <!-- 删除收藏或清空列表 -->
+        <div class="modal-overlay" id="delete-favorite-modal" role="alertdialog" aria-modal="true"
+            aria-labelledby="delete-title" aria-describedby="delete-description">
             <div class="modal-dialog">
                 <div class="modal-header">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -506,10 +511,10 @@ console.log('Hello World');
                         <line x1="12" y1="8" x2="12" y2="12" />
                         <line x1="12" y1="16" x2="12.01" y2="16" />
                     </svg>
-                    <h3>确认删除</h3>
+                    <h3 id="delete-title">确认删除</h3>
                 </div>
                 <div class="modal-body">
-                    <p>确定要删除这个收藏吗？</p>
+                    <p id="delete-description"></p>
                     <p class="modal-hint">删除后无法恢复。</p>
                 </div>
                 <div class="modal-footer">
@@ -584,7 +589,8 @@ console.log('Hello World');
     <script src="js/mermaid.min.js"></script>
     <script src="js/marked.min.js"></script>
     <script src="js/highlight.min.js"></script>
-    <script src="js/app.js?v=23"></script>
+    <script src="js/json-source.js"></script>
+    <script src="js/app.js?v=24"></script>
 </body>
 
 </html>

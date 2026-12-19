@@ -13,6 +13,7 @@
     const CONFIG = {
         MAX_HISTORY: 30,
         MAX_FAVORITES: 15,
+        JSON_STRING_PREVIEW: 500,
         DEBOUNCE_DELAY: 500,
         STORAGE_KEY: 'mermaid-viewer-history',
         FAVORITES_KEY: 'mermaid-viewer-favorites',
@@ -39,14 +40,17 @@
     // 状态管理
     // ========================================
     const state = {
-        mode: 'auto',           // 'auto' | 'mermaid' | 'markdown'
+        mode: 'auto',
+        fileExtension: '',
         currentZoom: 1,
         history: [],
         favorites: [],          // 收藏列表
         currentTab: 'favorites', // 当前标签页 'favorites' | 'history'
         pendingFavoriteId: null, // 待收藏的历史记录ID
-        pendingDeleteFavoriteId: null, // 待删除的收藏ID
+        pendingDelete: null,
         debounceTimer: null,
+        renderJob: null,
+        pendingOpen: null,
         mermaidCounter: 0,
         isFullscreen: false,    // 全屏预览模式
         // 平移相关状态
@@ -65,7 +69,7 @@
         currentSelectedFilePath: '', // 当前选中的文件路径
         folderSupportCache: new Map(), // 目录是否包含支持文件的缓存
         currentDocumentDirHandle: null, // 当前文档所在目录句柄（用于解析相对资源）
-        localAssetUrls: []           // 当前渲染生成的本地资源 Blob URL
+        localAssets: new Map()       // 预览 Blob URL 对应的本地图片文件
     };
 
     // ========================================
@@ -172,6 +176,13 @@
 
         // 加载历史记录
         loadHistory();
+        switchTab(state.currentTab);
+        window.addEventListener('storage', event => {
+            if (!event.key || [CONFIG.STORAGE_KEY, CONFIG.FAVORITES_KEY].includes(event.key)) {
+                loadFavorites();
+                loadHistory();
+            }
+        });
 
         // 绑定事件
         bindEvents();
@@ -190,7 +201,7 @@
 
         native?.attach({
             elements, state, showToast, detectContentType, handleInputChange, handleModeChange,
-            openFolder, renderFileList, closeHistory, loadFavorites, loadHistory, exitFullscreen,
+            openFolder, renderFileList, closeHistory, exitFullscreen,
             initTheme, initMermaid, magnifyPreview
         });
     }
@@ -478,7 +489,10 @@
     // ========================================
     function bindEvents() {
         // 输入框变化事件
-        elements.codeInput.addEventListener('input', handleInputChange);
+        elements.codeInput.addEventListener('input', () => {
+            state.pendingOpen = null;
+            handleInputChange();
+        });
 
         // 文件上传
         elements.fileInput.addEventListener('change', handleFileUpload);
@@ -552,11 +566,11 @@
             if (e.target.id === 'favorite-modal') hideFavoriteModal();
         });
 
-        // 删除收藏确认弹窗
-        document.getElementById('btn-delete-favorite-cancel').addEventListener('click', hideDeleteFavoriteModal);
-        document.getElementById('btn-delete-favorite-confirm').addEventListener('click', confirmDeleteFavorite);
-        elements.deleteFavoriteModal.addEventListener('click', (e) => {
-            if (e.target.id === 'delete-favorite-modal') hideDeleteFavoriteModal();
+        // 删除确认弹窗
+        document.getElementById('btn-delete-favorite-cancel').addEventListener('click', hideDeleteModal);
+        document.getElementById('btn-delete-favorite-confirm').addEventListener('click', confirmDelete);
+        elements.deleteFavoriteModal.addEventListener('click', e => {
+            if (e.target === elements.deleteFavoriteModal) hideDeleteModal();
         });
 
         // 键盘快捷键（使用捕获阶段，优先于浏览器插件处理）
@@ -592,6 +606,11 @@
         });
         document.getElementById('btn-export-json').addEventListener('click', () => {
             exportJSON();
+            closeExportDropdown();
+        });
+
+        document.getElementById('btn-export-json-raw').addEventListener('click', () => {
+            exportJSON(true);
             closeExportDropdown();
         });
 
@@ -648,11 +667,35 @@
         const detectedType = detectContentType(content);
         updateDetectedType(detectedType);
 
-        // 防抖渲染
+        // 输入、文件切换和主题变化都会创建独立任务。导出时可以提前启动同一任务。
         clearTimeout(state.debounceTimer);
-        state.debounceTimer = setTimeout(() => {
-            renderContent(content, detectedType);
-        }, CONFIG.DEBOUNCE_DELAY);
+        const job = { content, type: detectedType, directory: state.currentDocumentDirHandle };
+        state.renderJob = job;
+        state.debounceTimer = setTimeout(() => startRender(job), CONFIG.DEBOUNCE_DELAY);
+    }
+
+    function startRender(job) {
+        if (!job.promise) job.promise = renderContent(job);
+        return job.promise;
+    }
+
+    function isOpeningDocument() {
+        if (state.pendingOpen) showToast('文件正在加载，请稍后再试', 'info');
+        return Boolean(state.pendingOpen);
+    }
+
+    async function prepareExport() {
+        if (isOpeningDocument()) return false;
+        if (state.renderJob?.content !== elements.codeInput.value) handleInputChange();
+        clearTimeout(state.debounceTimer);
+        const job = state.renderJob;
+        const rendered = await startRender(job);
+        if (job !== state.renderJob || state.pendingOpen) {
+            showToast('文档已改变，请重新导出或复制', 'info');
+            return false;
+        }
+        if (!rendered) showToast('当前预览未生成，请检查输入内容', 'error');
+        return rendered;
     }
 
     // ========================================
@@ -666,63 +709,10 @@
         const trimmed = content.trim();
         if (!trimmed) return 'empty';
 
-        // 检测 JSON（优先级较高，因为 JSON 有明确的格式）
-        // 首先尝试直接解析
-        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            try {
-                JSON.parse(trimmed);
-                return 'json';
-            } catch (e) {
-                // 直接解析失败，尝试智能提取 JSON
-                // 找到最后一个匹配的 } 或 ]
-                const startChar = trimmed[0];
-                const endChar = startChar === '{' ? '}' : ']';
-                let depth = 0;
-                let inString = false;
-                let escapeNext = false;
-                let lastValidEnd = -1;
-                
-                for (let i = 0; i < trimmed.length; i++) {
-                    const char = trimmed[i];
-                    
-                    if (escapeNext) {
-                        escapeNext = false;
-                        continue;
-                    }
-                    
-                    if (char === '\\' && inString) {
-                        escapeNext = true;
-                        continue;
-                    }
-                    
-                    if (char === '"') {
-                        inString = !inString;
-                        continue;
-                    }
-                    
-                    if (inString) continue;
-                    
-                    if (char === '{' || char === '[') {
-                        depth++;
-                    } else if (char === '}' || char === ']') {
-                        depth--;
-                        if (depth === 0) {
-                            lastValidEnd = i;
-                        }
-                    }
-                }
-                
-                // 如果找到了完整的 JSON 结构
-                if (lastValidEnd > 0) {
-                    const extractedJson = trimmed.substring(0, lastValidEnd + 1);
-                    try {
-                        JSON.parse(extractedJson);
-                        return 'json';
-                    } catch (e2) {
-                        // 提取的内容也不是有效 JSON，继续检测其他类型
-                    }
-                }
-            }
+        // 仅判断外形，完整的语法检查留给渲染器。避免把 Markdown 链接当成数组。
+        if (state.fileExtension === 'json' || trimmed.startsWith('{') ||
+            (trimmed.startsWith('[') && !/^\[[^\[\]"\n]*\]\(/.test(trimmed))) {
+            return 'json';
         }
 
         // Mermaid 图表类型关键字
@@ -801,66 +791,61 @@
     // ========================================
     // 内容渲染
     // ========================================
-    async function renderContent(content, type) {
+    async function renderContent(job) {
+        if (job !== state.renderJob) return false;
+        const { content, type } = job;
+        cleanupLocalAssetUrls();
+        removeJSONScrollSync();
+        jsonLazyData.clear();
+        jsonNodeIdCounter = 0;
         if (!content.trim()) {
-            cleanupLocalAssetUrls();
             showEmptyState();
-            return;
+            return false;
         }
 
         try {
             if (type === 'mermaid') {
-                await renderMermaid(content);
+                await renderMermaid(job);
             } else if (type === 'json') {
                 renderJSON(content);
             } else {
-                await renderMarkdown(content);
+                await renderMarkdown(job);
             }
-
-            // 保存到历史记录
+            if (job !== state.renderJob) return false;
             saveToHistory(content, type);
-
+            return true;
         } catch (error) {
-            showError(error.message || '渲染失败');
+            if (job === state.renderJob) {
+                hideTOC();
+                showError(error.message || '渲染失败');
+            }
+            return false;
         }
     }
 
     // ========================================
     // 渲染 Mermaid
     // ========================================
-    async function renderMermaid(content) {
-        // 移除 JSON 滚动同步
-        removeJSONScrollSync();
-        cleanupLocalAssetUrls();
-        
-        const id = `mermaid-${Date.now()}`;
-
+    // Mermaid 在语法出错时可能把错误图留在 body 里。每次渲染都使用自己的临时容器。
+    async function renderDiagram(id, content) {
+        const container = document.createElement('div');
+        container.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+        document.body.appendChild(container);
         try {
-            // 验证 Mermaid 语法
-            const isValid = await mermaid.parse(content);
-            if (!isValid) {
-                throw new Error('Mermaid 语法错误');
-            }
+            return await mermaid.render(id, content, container);
+        } finally {
+            container.remove();
+        }
+    }
 
-            // 渲染图表
-            const { svg } = await mermaid.render(id, content);
-
-            elements.previewContent.innerHTML = `
-                <div class="mermaid-container">
-                    ${svg}
-                </div>
-            `;
-
-            // Mermaid 图表没有标题，隐藏目录
+    async function renderMermaid(job) {
+        try {
+            const { svg } = await renderDiagram('mermaid-' + state.mermaidCounter++, job.content);
+            if (job !== state.renderJob) return;
+            elements.previewContent.innerHTML = `<div class="mermaid-container">${svg}</div>`;
             hideTOC();
-
         } catch (error) {
-            // 尝试获取更详细的错误信息
-            let errorMsg = error.message || '未知错误';
-            if (error.str) {
-                errorMsg = error.str;
-            }
-            throw new Error(`Mermaid 渲染错误: ${errorMsg}`);
+            throw new Error('Mermaid 渲染错误: ' + (error.str || error.message || '未知错误'));
         }
     }
 
@@ -868,110 +853,27 @@
     // 渲染 JSON
     // ========================================
     function renderJSON(content) {
+        let documentData;
         try {
-            cleanupLocalAssetUrls();
-            const trimmed = content.trim();
-            let jsonContent = trimmed;
-            let data;
-            
-            // 尝试直接解析
-            try {
-                data = JSON.parse(trimmed);
-            } catch (e) {
-                // 直接解析失败，尝试智能提取 JSON
-                const startChar = trimmed[0];
-                let depth = 0;
-                let inString = false;
-                let escapeNext = false;
-                let lastValidEnd = -1;
-                
-                for (let i = 0; i < trimmed.length; i++) {
-                    const char = trimmed[i];
-                    
-                    if (escapeNext) {
-                        escapeNext = false;
-                        continue;
-                    }
-                    
-                    if (char === '\\' && inString) {
-                        escapeNext = true;
-                        continue;
-                    }
-                    
-                    if (char === '"') {
-                        inString = !inString;
-                        continue;
-                    }
-                    
-                    if (inString) continue;
-                    
-                    if (char === '{' || char === '[') {
-                        depth++;
-                    } else if (char === '}' || char === ']') {
-                        depth--;
-                        if (depth === 0) {
-                            lastValidEnd = i;
-                        }
-                    }
-                }
-                
-                if (lastValidEnd > 0) {
-                    jsonContent = trimmed.substring(0, lastValidEnd + 1);
-                    data = JSON.parse(jsonContent);
-                } else {
-                    throw new Error('无法提取有效的 JSON 内容');
-                }
-            }
-            
-            // 重置懒加载状态
-            jsonNodeIdCounter = 0;
-            window.jsonLazyData = {};
-            
-            const html = buildJSONTree(data, '', true, 0);
-            
-            elements.previewContent.innerHTML = `
-                <div class="json-preview">
-                    <div class="json-tree">${html}</div>
-                </div>
-            `;
-
-            // 绑定折叠事件
-            bindJSONFoldEvents();
-
-            // JSON 没有标题，隐藏目录
-            hideTOC();
-            
-            // 格式化 JSON 并更新输入框
-            // 对于大型 JSON（超过 500KB），跳过格式化以避免内存问题
-            const MAX_FORMAT_SIZE = 500 * 1024; // 500KB
-            if (!native && content.length <= MAX_FORMAT_SIZE) {
-                const formattedJSON = JSON.stringify(data, null, 2);
-                if (elements.codeInput.value !== formattedJSON) {
-                    // 保存当前光标位置
-                    const scrollTop = elements.codeInput.scrollTop;
-                    
-                    // 更新内容
-                    elements.codeInput.value = formattedJSON;
-                    
-                    // 更新字符计数
-                    elements.charCount.textContent = `${formattedJSON.length} 字符`;
-                    
-                    // 恢复滚动位置
-                    elements.codeInput.scrollTop = scrollTop;
-                }
-            } else if (!native) {
-                // 大型 JSON 只显示原始大小
-                elements.charCount.textContent = `${content.length} 字符 (大文件，未格式化)`;
-            }
-            
-            // 设置 JSON 滚动同步
-            setupJSONScrollSync();
-
+            documentData = JsonSource.parse(content);
         } catch (error) {
-            throw new Error(`JSON 解析错误: ${error.message}`);
+            throw new Error('JSON 解析失败，请检查语法和末尾的多余内容。' + error.message);
         }
+
+        const warning = documentData.duplicateKeys
+            ? '<p class="json-warning">检测到重复键，预览和导出会保留所有同名字段。</p>' : '';
+        const html = buildJSONTree(documentData.root, null, true);
+        elements.previewContent.innerHTML = `
+            <div class="json-preview">
+                ${warning}
+                <div class="json-tree">${html}</div>
+            </div>
+        `;
+        bindJSONFoldEvents();
+        hideTOC();
+        setupJSONScrollSync();
     }
-    
+
     /**
      * 设置 JSON 预览和输入框的滚动同步
      */
@@ -1049,136 +951,58 @@
         batchSize: 50            // 每次懒加载的批次大小
     };
     
-    // 全局 JSON 数据存储（用于懒加载）
-    let jsonDataStore = new WeakMap();
+    const jsonLazyData = new Map();
     let jsonNodeIdCounter = 0;
 
-    /**
-     * 递归构建 JSON 树形结构 HTML（带懒加载支持）
-     * @param {any} data - JSON 数据
-     * @param {string} key - 当前键名（空字符串表示根节点）
-     * @param {boolean} isLast - 是否是父级的最后一个子元素
-     * @param {number} depth - 当前深度
-     * @returns {string} HTML 字符串
-     */
     function buildJSONTree(data, key, isLast, depth = 0) {
-        const type = getJSONType(data);
         const comma = isLast ? '' : '<span class="json-comma">,</span>';
-        const keyHtml = key !== '' ? `<span class="json-key">"${escapeHtml(key)}"</span><span class="json-colon">: </span>` : '';
-        
-        // 生成唯一节点 ID
+        const keyHtml = key === null ? '' :
+            `<span class="json-key">${escapeHtml(key)}</span><span class="json-colon">: </span>`;
+
+        if (typeof data === 'string') {
+            const type = data.startsWith('"') ? 'string' : data === 'null' ? 'null'
+                : data === 'true' || data === 'false' ? 'boolean' : 'number';
+            if (type === 'string' && data.length > CONFIG.JSON_STRING_PREVIEW + 2) {
+                const id = `json-text-${jsonNodeIdCounter++}`;
+                jsonLazyData.set(id, data);
+                const preview = escapeHtml(data.slice(0, CONFIG.JSON_STRING_PREVIEW + 1));
+                return `<div class="json-line">${keyHtml}<span class="json-string">${preview}…"
+                    <button class="json-expand" data-full-text="${id}">展开全文</button></span>${comma}</div>`;
+            }
+            const value = `<span class="json-${type}">${escapeHtml(data)}</span>`;
+            return `<div class="json-line">${keyHtml}${value}${comma}</div>`;
+        }
+
+        const isObject = !Array.isArray(data);
+        const items = isObject ? data.entries : data;
+        const [open, close, brace] = isObject ? ['{', '}', 'json-brace'] : ['[', ']', 'json-bracket'];
+        if (!items.length) {
+            return `<div class="json-line">${keyHtml}<span class="${brace}">${open}${close}</span>${comma}</div>`;
+        }
+
+        const lazy = depth >= JSON_LAZY_CONFIG.maxInitialDepth || items.length > JSON_LAZY_CONFIG.lazyLoadThreshold;
         const nodeId = `json-node-${jsonNodeIdCounter++}`;
+        if (lazy) jsonLazyData.set(nodeId, { items, depth, isObject });
+        const childrenHtml = lazy ? '' : items.map((item, index) => {
+            const [name, value] = isObject ? item : [null, item];
+            return buildJSONTree(value, name, index === items.length - 1, depth + 1);
+        }).join('');
 
-        if (type === 'object') {
-            const entries = Object.entries(data);
-            if (entries.length === 0) {
-                return `<div class="json-line">${keyHtml}<span class="json-brace">{}</span>${comma}</div>`;
-            }
-            
-            // 判断是否需要懒加载
-            const shouldLazyLoad = depth >= JSON_LAZY_CONFIG.maxInitialDepth || 
-                                   entries.length > JSON_LAZY_CONFIG.lazyLoadThreshold;
-            
-            const isExpanded = !shouldLazyLoad;
-            
-            // 如果需要懒加载，存储数据
-            if (shouldLazyLoad) {
-                window.jsonLazyData[nodeId] = { data, key, isLast, depth };
-            }
-            
-            const childrenHtml = shouldLazyLoad ? '' : entries.map(([k, v], index) => 
-                buildJSONTree(v, k, index === entries.length - 1, depth + 1)
-            ).join('');
-
-            // 存储数据供懒加载使用
-            const dataAttr = shouldLazyLoad ? `data-lazy="true" data-node-id="${nodeId}"` : '';
-
-            return `
-                <div class="json-node json-object" id="${nodeId}">
-                    <div class="json-line json-collapsible" data-expanded="${isExpanded}" ${dataAttr}>
-                        <span class="json-fold-btn">
-                            <svg class="json-fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="6 9 12 15 18 9"/>
-                            </svg>
-                        </span>
-                        ${keyHtml}<span class="json-brace">{</span>
-                        <span class="json-preview-hint">${entries.length} ${entries.length === 1 ? 'property' : 'properties'}</span>
-                    </div>
-                    <div class="json-children" style="${shouldLazyLoad ? 'display:none' : ''}">${childrenHtml}</div>
-                    <div class="json-line"><span class="json-brace">}</span>${comma}</div>
+        return `
+            <div class="json-node ${isObject ? 'json-object' : 'json-array'}" id="${nodeId}">
+                <div class="json-line json-collapsible" data-expanded="${!lazy}" data-lazy="${lazy}">
+                    <span class="json-fold-btn">
+                        <svg class="json-fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="6 9 12 15 18 9"/>
+                        </svg>
+                    </span>
+                    ${keyHtml}<span class="${brace}">${open}</span>
+                    <span class="json-preview-hint">${items.length} ${isObject ? '个字段' : '项'}</span>
                 </div>
-            `;
-        }
-
-        if (type === 'array') {
-            if (data.length === 0) {
-                return `<div class="json-line">${keyHtml}<span class="json-bracket">[]</span>${comma}</div>`;
-            }
-
-            // 判断是否需要懒加载
-            const shouldLazyLoad = depth >= JSON_LAZY_CONFIG.maxInitialDepth || 
-                                   data.length > JSON_LAZY_CONFIG.lazyLoadThreshold;
-            
-            const isExpanded = !shouldLazyLoad;
-            
-            // 如果需要懒加载，存储数据
-            if (shouldLazyLoad) {
-                window.jsonLazyData[nodeId] = { data, key, isLast, depth };
-            }
-            
-            const childrenHtml = shouldLazyLoad ? '' : data.map((item, index) => 
-                buildJSONTree(item, '', index === data.length - 1, depth + 1)
-            ).join('');
-
-            // 存储数据供懒加载使用
-            const dataAttr = shouldLazyLoad ? `data-lazy="true" data-node-id="${nodeId}"` : '';
-
-            return `
-                <div class="json-node json-array" id="${nodeId}">
-                    <div class="json-line json-collapsible" data-expanded="${isExpanded}" ${dataAttr}>
-                        <span class="json-fold-btn">
-                            <svg class="json-fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="6 9 12 15 18 9"/>
-                            </svg>
-                        </span>
-                        ${keyHtml}<span class="json-bracket">[</span>
-                        <span class="json-preview-hint">${data.length} ${data.length === 1 ? 'item' : 'items'}</span>
-                    </div>
-                    <div class="json-children" style="${shouldLazyLoad ? 'display:none' : ''}">${childrenHtml}</div>
-                    <div class="json-line"><span class="json-bracket">]</span>${comma}</div>
-                </div>
-            `;
-        }
-
-        // 基本类型 - 对于超长字符串进行截断显示
-        let valueHtml = '';
-        switch (type) {
-            case 'string':
-                const displayStr = data.length > 500 ? data.substring(0, 500) + '...' : data;
-                const truncatedAttr = data.length > 500 ? ' data-truncated="true"' : '';
-                valueHtml = `<span class="json-string"${truncatedAttr}>"${escapeHtml(displayStr)}"</span>`;
-                break;
-            case 'number':
-                valueHtml = `<span class="json-number">${data}</span>`;
-                break;
-            case 'boolean':
-                valueHtml = `<span class="json-boolean">${data}</span>`;
-                break;
-            case 'null':
-                valueHtml = `<span class="json-null">null</span>`;
-                break;
-        }
-
-        return `<div class="json-line">${keyHtml}${valueHtml}${comma}</div>`;
-    }
-
-    /**
-     * 获取 JSON 值的类型
-     */
-    function getJSONType(value) {
-        if (value === null) return 'null';
-        if (Array.isArray(value)) return 'array';
-        return typeof value;
+                <div class="json-children" style="${lazy ? 'display:none' : ''}">${childrenHtml}</div>
+                <div class="json-line"><span class="${brace}">${close}</span>${comma}</div>
+            </div>
+        `;
     }
 
     /**
@@ -1186,6 +1010,13 @@
      */
     function bindJSONFoldEvents() {
         elements.previewContent.querySelector('.json-tree').addEventListener('click', event => {
+            const expand = event.target.closest('.json-expand');
+            if (expand) {
+                const id = expand.dataset.fullText;
+                if (jsonLazyData.has(id)) expand.parentElement.textContent = jsonLazyData.get(id);
+                jsonLazyData.delete(id);
+                return;
+            }
             const line = event.target.closest('.json-collapsible');
             if (line) toggleJSONFold(line);
         });
@@ -1196,25 +1027,12 @@
      * 懒加载子节点内容
      */
     function lazyLoadJSONChildren(lineEl, node, children) {
-        const nodeId = lineEl.dataset.nodeId;
-        const storedData = window.jsonLazyData?.[nodeId];
-        
-        if (!storedData) {
-            console.warn('No lazy data found for node:', nodeId);
-            return;
-        }
-        
-        const { data, key, isLast, depth } = storedData;
-        const type = getJSONType(data);
-        
-        // 分批渲染以避免阻塞
-        if (type === 'object') {
-            const entries = Object.entries(data);
-            renderBatch(entries, children, depth, true);
-        } else if (type === 'array') {
-            renderBatch(data.map((item, i) => [i, item]), children, depth, false);
-        }
-        
+        const storedData = jsonLazyData.get(node.id);
+        if (!storedData) return;
+        const { items, depth, isObject } = storedData;
+        jsonLazyData.delete(node.id);
+        renderBatch(items, children, depth, isObject);
+
         // 标记已加载
         lineEl.dataset.lazy = 'loaded';
     }
@@ -1224,16 +1042,18 @@
      */
     function renderBatch(items, container, depth, isObject) {
         const batchSize = JSON_LAZY_CONFIG.batchSize;
+        const job = state.renderJob;
         let currentIndex = 0;
         
         function renderNextBatch() {
+            if (!container.isConnected || state.renderJob !== job) return;
             const fragment = document.createDocumentFragment();
             const end = Math.min(currentIndex + batchSize, items.length);
             
             for (let i = currentIndex; i < end; i++) {
-                const [key, value] = items[i];
+                const [key, value] = isObject ? items[i] : [null, items[i]];
                 const isLast = i === items.length - 1;
-                const html = buildJSONTree(value, isObject ? key : '', isLast, depth + 1);
+                const html = buildJSONTree(value, key, isLast, depth + 1);
                 
                 const temp = document.createElement('div');
                 temp.innerHTML = html;
@@ -1289,26 +1109,15 @@
     // ========================================
     // 渲染 Markdown
     // ========================================
-    async function renderMarkdown(content) {
-        // 移除 JSON 滚动同步
-        removeJSONScrollSync();
-        cleanupLocalAssetUrls();
-        
-        // 重置标题 ID 计数器，避免重复渲染时 ID 累加
+    async function renderMarkdown(job) {
         resetHeadingIdCounter();
-        
-        // 使用 marked 解析 Markdown
-        const rendered = marked.parse(content);
-        const html = native ? native.cleanMarkdown(rendered) : rendered;
-
-        elements.previewContent.innerHTML = `
-            <div class="markdown-preview">
-                ${html}
-            </div>
-        `;
+        const rendered = marked.parse(job.content);
+        const preview = document.createElement('div');
+        preview.className = 'markdown-preview';
+        preview.innerHTML = native ? native.cleanMarkdown(rendered) : rendered;
 
         // 为所有标题添加 id 属性，支持锚点跳转
-        const headings = elements.previewContent.querySelectorAll('h1, h2, h3, h4, h5, h6');
+        const headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
         headings.forEach(heading => {
             // 如果标题还没有 id，则根据文本内容生成一个
             if (!heading.id) {
@@ -1317,20 +1126,25 @@
             }
         });
 
-        await resolveMarkdownLocalImages();
+        await resolveMarkdownLocalImages(preview, job);
+        if (job !== state.renderJob) return;
 
         // 渲染嵌入的 Mermaid 图表
-        const mermaidEmbeds = elements.previewContent.querySelectorAll('.mermaid-embed');
+        const mermaidEmbeds = preview.querySelectorAll('.mermaid-embed');
         for (const embed of mermaidEmbeds) {
+            if (job !== state.renderJob) return;
             try {
                 const code = embed.textContent;
                 const id = embed.id;
-                const { svg } = await mermaid.render(id + '-svg', code);
+                const { svg } = await renderDiagram(id + '-svg', code);
                 embed.innerHTML = svg;
             } catch (e) {
                 embed.innerHTML = `<div class="error-message">Mermaid 渲染错误: ${escapeHtml(e.message)}</div>`;
             }
         }
+
+        if (job !== state.renderJob) return;
+        elements.previewContent.replaceChildren(preview);
 
         // 处理锚点链接点击，实现预览区内部滚动
         const links = elements.previewContent.querySelectorAll('a[href^="#"]');
@@ -1347,11 +1161,13 @@
     }
 
     function cleanupLocalAssetUrls() {
-        state.localAssetUrls.forEach(url => URL.revokeObjectURL(url));
-        state.localAssetUrls = [];
+        for (const url of state.localAssets.keys()) URL.revokeObjectURL(url);
+        state.localAssets = new Map();
     }
 
     function clearCurrentDocumentContext() {
+        state.pendingOpen = null;
+        state.fileExtension = '';
         state.currentDocumentDirHandle = null;
         state.currentSelectedFilePath = '';
         if (state.folderTree) {
@@ -1363,8 +1179,8 @@
         return Boolean(src) && !/^(?:[a-z]+:|\/\/|\/|#)/i.test(src);
     }
 
-    async function getFileHandleByRelativePath(relativePath) {
-        if (!state.currentDocumentDirHandle) {
+    async function getFileHandleByRelativePath(relativePath, directory) {
+        if (!directory) {
             return null;
         }
 
@@ -1375,7 +1191,7 @@
             return null;
         }
 
-        let currentDirHandle = state.currentDocumentDirHandle;
+        let currentDirHandle = directory;
 
         for (let i = 0; i < segments.length; i++) {
             const segment = decodeURIComponent(segments[i]);
@@ -1399,30 +1215,32 @@
         return null;
     }
 
-    async function resolveMarkdownLocalImages() {
-        const images = elements.previewContent.querySelectorAll('.markdown-preview img[src]');
+    async function resolveMarkdownLocalImages(preview, job) {
+        const images = preview.querySelectorAll('img[src]');
 
         for (const image of images) {
+            if (job !== state.renderJob) return;
             const originalSrc = image.getAttribute('src');
             if (!isRelativeAssetPath(originalSrc)) {
                 continue;
             }
 
             try {
-                if (native && state.currentDocumentDirHandle) {
+                if (native && job.directory) {
                     const path = decodeURIComponent(originalSrc.split(/[?#]/)[0]);
                     const data = await native.request('image', { path });
                     if (data) image.src = data;
                     continue;
                 }
-                const fileHandle = await getFileHandleByRelativePath(originalSrc);
+                const fileHandle = await getFileHandleByRelativePath(originalSrc, job.directory);
                 if (!fileHandle) {
                     continue;
                 }
 
                 const file = await fileHandle.getFile();
+                if (job !== state.renderJob) return;
                 const blobUrl = URL.createObjectURL(file);
-                state.localAssetUrls.push(blobUrl);
+                state.localAssets.set(blobUrl, file);
                 image.src = blobUrl;
             } catch (error) {
                 console.warn(`无法解析 Markdown 图片: ${originalSrc}`, error);
@@ -1555,57 +1373,53 @@
     // ========================================
     async function loadExample(filename) {
         if (native) return native.request('example', { path: filename });
-        try {
-            clearCurrentDocumentContext();
+        const example = EXAMPLES.find(e => e.file === filename);
+        return openDocument(async () => {
             const response = await fetch(`/examples/${filename}`);
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-            const content = await response.text();
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.text();
+        }, filename, example?.name || filename);
+    }
 
-            // 设置内容到编辑器
+    // 异步打开文件时，只允许最后一次选择写入编辑器。用户开始输入也会取消加载。
+    async function openDocument(read, filename, label, folderFile = null) {
+        const operation = {};
+        state.pendingOpen = operation;
+        try {
+            const content = await read();
+            if (state.pendingOpen !== operation) return;
+            const ext = getFileExtension(filename).slice(1);
+            if (native) {
+                await native.request('replace', { text: content, ext });
+                return;
+            }
+            state.fileExtension = ext;
+            state.currentDocumentDirHandle = folderFile?.parentHandle || null;
+            state.currentSelectedFilePath = folderFile?.path || '';
+            if (state.folderTree) renderFileList();
             elements.codeInput.value = content;
             handleInputChange();
-
-            // 查找示例名称
-            const example = EXAMPLES.find(e => e.file === filename);
-            const exampleName = example ? example.name : filename;
-            showToast(`已加载示例: ${exampleName}`, 'success');
+            showToast('已加载：' + label, 'success');
         } catch (error) {
-            console.error('加载示例失败:', error);
-            showToast(`加载示例失败: ${error.message}`, 'error');
+            if (state.pendingOpen === operation) showToast('加载失败：' + error.message, 'error');
+        } finally {
+            if (state.pendingOpen === operation) state.pendingOpen = null;
         }
     }
 
-    // ========================================
-    // 读取文件
-    // ========================================
     function readFile(file) {
-        const ext = '.' + file.name.split('.').pop().toLowerCase();
-
-        if (!SUPPORTED_FILE_EXTENSIONS.includes(ext)) {
+        if (!isSupportedFile(file.name)) {
             showToast('请选择 Mermaid、Markdown、JSON 或 TXT 文件', 'error');
             return;
         }
-
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            if (native) return native.request('replace', { text: e.target.result });
-            clearCurrentDocumentContext();
-            elements.codeInput.value = e.target.result;
-            handleInputChange();
-            showToast(`已加载文件: ${file.name}`, 'success');
-        };
-        reader.onerror = () => {
-            showToast('文件读取失败', 'error');
-        };
-        reader.readAsText(file);
+        return openDocument(() => file.text(), file.name, file.name);
     }
 
     // ========================================
     // 导出图片
     // ========================================
     async function exportImage(format) {
+        if (!await prepareExport()) return;
         const svgElement = elements.previewContent.querySelector('.mermaid-container svg, .mermaid-embed svg');
         if (!svgElement) {
             showToast('没有可导出的图表', 'error');
@@ -1655,7 +1469,7 @@
     // ========================================
     // 导出 PNG
     // ========================================
-    async function exportPNG(svgElement) {
+    async function renderPNG(svgElement) {
         // 克隆 SVG 以获取完整尺寸
         const clonedSvg = svgElement.cloneNode(true);
 
@@ -1723,137 +1537,43 @@
         const svgBase64 = btoa(unescape(encodeURIComponent(svgData)));
         const imgSrc = `data:image/svg+xml;base64,${svgBase64}`;
 
-        return new Promise((resolve, reject) => {
-            const img = new Image();
-            img.onload = async () => {
-                ctx.scale(scale, scale);
-                ctx.drawImage(img, 0, 0, svgWidth, svgHeight);
-
-                canvas.toBlob(async (blob) => {
-                    // 生成默认文件名
-                    const defaultFilename = `mermaid-${formatDateForFilename()}.png`;
-
-                    // 使用另存为对话框下载
-                    const success = await saveFileWithDialog(blob, defaultFilename, {
-                        description: 'PNG 图片',
-                        accept: { 'image/png': ['.png'] }
-                    });
-
-                    if (success) {
-                        showToast('PNG 导出成功', 'success');
-                    }
-                    resolve();
-                }, 'image/png');
-            };
-            img.onerror = () => reject(new Error('图片加载失败'));
-            img.src = imgSrc;
-        });
+        const img = new Image();
+        img.src = imgSrc;
+        await img.decode();
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0, svgWidth, svgHeight);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('无法生成 PNG 图片');
+        return blob;
     }
 
-    // ========================================
-    // 复制图片到剪贴板
-    // ========================================
+    async function exportPNG(svgElement) {
+        const blob = await renderPNG(svgElement);
+        const success = await saveFileWithDialog(blob, `mermaid-${formatDateForFilename()}.png`, {
+            description: 'PNG 图片',
+            accept: { 'image/png': ['.png'] }
+        });
+        if (success) showToast('PNG 导出成功', 'success');
+    }
+
     async function copyToClipboard() {
+        if (!await prepareExport()) return;
         const svgElement = elements.previewContent.querySelector('.mermaid-container svg, .mermaid-embed svg');
         if (!svgElement) {
             showToast('没有可复制的图表', 'error');
             return;
         }
-
         try {
-            // 克隆 SVG 以获取完整尺寸
-            const clonedSvg = svgElement.cloneNode(true);
-
-            // 获取 SVG 的实际尺寸
-            let svgWidth, svgHeight;
-
-            const viewBox = svgElement.getAttribute('viewBox');
-            if (viewBox) {
-                const parts = viewBox.split(/\s+|,/);
-                svgWidth = parseFloat(parts[2]);
-                svgHeight = parseFloat(parts[3]);
+            const blob = await renderPNG(svgElement);
+            if (native) {
+                if (!await native.sendBlob('copy', blob)) return;
+            } else {
+                if (!navigator.clipboard?.write) throw new Error('浏览器不支持剪贴板 API');
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
             }
-
-            if (!svgWidth || !svgHeight) {
-                const widthAttr = svgElement.getAttribute('width');
-                const heightAttr = svgElement.getAttribute('height');
-                if (widthAttr && heightAttr) {
-                    svgWidth = parseFloat(widthAttr);
-                    svgHeight = parseFloat(heightAttr);
-                }
-            }
-
-            if (!svgWidth || !svgHeight) {
-                try {
-                    const bbox = svgElement.getBBox();
-                    svgWidth = bbox.width + bbox.x * 2;
-                    svgHeight = bbox.height + bbox.y * 2;
-                } catch (e) {
-                    const rect = svgElement.getBoundingClientRect();
-                    svgWidth = rect.width;
-                    svgHeight = rect.height;
-                }
-            }
-
-            svgWidth = Math.max(svgWidth, 100);
-            svgHeight = Math.max(svgHeight, 100);
-
-            clonedSvg.setAttribute('width', svgWidth);
-            clonedSvg.setAttribute('height', svgHeight);
-
-            // 背景色（根据当前主题）
-            const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
-            const bgColor = currentTheme === 'dark' ? '#0d1117' : '#ffffff';
-            clonedSvg.style.backgroundColor = bgColor;
-
-            // 创建 canvas
-            const scale = 2;
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-            canvas.width = svgWidth * scale;
-            canvas.height = svgHeight * scale;
-
-            ctx.fillStyle = bgColor;
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-            const svgData = new XMLSerializer().serializeToString(clonedSvg);
-            const svgBase64 = btoa(unescape(encodeURIComponent(svgData)));
-            const imgSrc = `data:image/svg+xml;base64,${svgBase64}`;
-
-            const img = new Image();
-            img.onload = async () => {
-                ctx.scale(scale, scale);
-                ctx.drawImage(img, 0, 0, svgWidth, svgHeight);
-
-                canvas.toBlob(async (blob) => {
-                    try {
-                        if (native) {
-                            if (await native.sendBlob('copy', blob)) showToast('图片已复制到剪贴板', 'success');
-                            return;
-                        }
-                        // 检查剪贴板 API 是否可用
-                        if (!navigator.clipboard || !navigator.clipboard.write) {
-                            throw new Error('浏览器不支持剪贴板 API');
-                        }
-
-                        await navigator.clipboard.write([
-                            new ClipboardItem({ 'image/png': blob })
-                        ]);
-                        showToast('图片已复制到剪贴板', 'success');
-                    } catch (err) {
-                        console.error('复制到剪贴板失败:', err);
-                        showToast('复制失败: ' + err.message, 'error');
-                    }
-                }, 'image/png');
-            };
-            img.onerror = () => {
-                showToast('图片加载失败', 'error');
-            };
-            img.src = imgSrc;
-
+            showToast('图片已复制到剪贴板', 'success');
         } catch (error) {
-            console.error('复制到剪贴板失败:', error);
-            showToast('复制失败: ' + error.message, 'error');
+            showToast('复制失败：' + error.message, 'error');
         }
     }
 
@@ -1927,6 +1647,7 @@
     // 导出 Markdown 源文件
     // ========================================
     async function exportMarkdown() {
+        if (isOpeningDocument()) return;
         const content = elements.codeInput.value;
         if (!content.trim()) {
             showToast('没有可导出的内容', 'error');
@@ -1950,6 +1671,7 @@
     // 导出带样式的 HTML 文件
     // ========================================
     async function exportStyledHTML() {
+        if (!await prepareExport()) return;
         const markdownPreview = elements.previewContent.querySelector('.markdown-preview');
         if (!markdownPreview) {
             showToast('没有可导出的 Markdown 预览内容', 'error');
@@ -1960,8 +1682,22 @@
         const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
         const isDark = currentTheme === 'dark';
 
-        // 生成完整 HTML 文档
-        const htmlContent = generateStyledHTMLDocument(markdownPreview.innerHTML, isDark);
+        // 导出副本使用可离线打开的图片，预览继续使用原有的 Blob URL。
+        const snapshot = markdownPreview.cloneNode(true);
+        const assets = state.localAssets;
+        try {
+            for (const image of snapshot.querySelectorAll('img[src]')) {
+                const file = assets.get(image.getAttribute('src'));
+                if (!file) continue;
+                if (!file.type.startsWith('image/')) throw new Error('无法嵌入图片 ' + file.name);
+                image.src = await readImageData(file);
+                image.removeAttribute('srcset');
+            }
+        } catch (error) {
+            showToast('HTML 导出失败：' + error.message, 'error');
+            return;
+        }
+        const htmlContent = generateStyledHTMLDocument(snapshot.innerHTML, isDark);
         
         const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
         const defaultFilename = `document-${formatDateForFilename()}.html`;
@@ -1974,6 +1710,15 @@
         if (success) {
             showToast('HTML 文件导出成功', 'success');
         }
+    }
+
+    function readImageData(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+        });
     }
 
     // ========================================
@@ -2283,19 +2028,20 @@
     // ========================================
     // 导出格式化的 JSON 文件
     // ========================================
-    async function exportJSON() {
-        const content = elements.codeInput.value.trim();
-        if (!content) {
+    async function exportJSON(raw = false) {
+        if (isOpeningDocument()) return;
+        const content = elements.codeInput.value;
+        if (!content.trim()) {
             showToast('没有可导出的内容', 'error');
             return;
         }
 
         try {
-            // 尝试解析并格式化 JSON
-            const parsed = JSON.parse(content);
-            const formatted = JSON.stringify(parsed, null, 2);
-            
-            const blob = new Blob([formatted], { type: 'application/json;charset=utf-8' });
+            let output = content;
+            if (raw) JsonSource.validate(content);
+            else output = JsonSource.format(content);
+
+            const blob = new Blob([output], { type: 'application/json;charset=utf-8' });
             const defaultFilename = `data-${formatDateForFilename()}.json`;
 
             const success = await saveFileWithDialog(blob, defaultFilename, {
@@ -2307,7 +2053,7 @@
                 showToast('JSON 文件导出成功', 'success');
             }
         } catch (error) {
-            showToast('JSON 格式化失败: ' + error.message, 'error');
+            showToast('JSON 导出失败，请检查完整内容。' + error.message, 'error');
         }
     }
 
@@ -2778,55 +2524,75 @@
     // ========================================
     // 历史记录管理
     // ========================================
-    function loadHistory() {
+    const lists = {
+        favorites: { key: CONFIG.FAVORITES_KEY, label: '收藏' },
+        history: { key: CONFIG.STORAGE_KEY, label: '历史' }
+    };
+
+    function loadList(name) {
         try {
-            const saved = localStorage.getItem(CONFIG.STORAGE_KEY);
-            if (saved) {
-                state.history = JSON.parse(saved);
-                renderHistory();
-            }
-        } catch (e) {
-            console.error('加载历史记录失败:', e);
-            state.history = [];
+            const items = JSON.parse(localStorage.getItem(lists[name].key) || '[]');
+            if (!Array.isArray(items)) throw new Error('无效的列表');
+            state[name] = items;
+        } catch (error) {
+            console.error('读取列表失败', error);
+            showToast('无法读取' + lists[name].label + '，请检查本地存储', 'error');
         }
     }
 
-    function saveHistory() {
+    function loadHistory() {
+        loadList('history');
+        renderHistory();
+    }
+
+    function loadFavorites() {
+        loadList('favorites');
+        renderFavorites();
+    }
+
+    // 先持久化再更新界面。标题同步会写入两个键，第二次写入失败时恢复第一次。
+    function saveLists(updates) {
+        const written = [];
         try {
-            localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(state.history));
-        } catch (e) {
-            console.error('保存历史记录失败:', e);
+            for (const [name, items] of Object.entries(updates)) {
+                const key = lists[name].key;
+                const before = localStorage.getItem(key);
+                localStorage.setItem(key, JSON.stringify(items));
+                written.push({ key, before });
+            }
+        } catch (error) {
+            console.error('写入列表失败', error);
+            try {
+                for (const { key, before } of written) {
+                    if (before === null) localStorage.removeItem(key);
+                    else localStorage.setItem(key, before);
+                }
+            } catch (rollbackError) {
+                console.error('恢复列表失败', rollbackError);
+                loadFavorites();
+                loadHistory();
+            }
+            const label = lists[Object.keys(updates)[0]].label;
+            const reason = error.name === 'QuotaExceededError' ? '本地空间不足，请释放空间后重试' : '请检查本地存储权限';
+            showToast(label + '更新失败，' + reason, 'error');
+            return false;
         }
+        Object.assign(state, updates);
+        if (updates.favorites) renderFavorites();
+        renderHistory();
+        return true;
     }
 
     function saveToHistory(content, type) {
-        if (!content.trim() || type === 'empty') return;
+        if (!content.trim() || type === 'empty') return false;
 
-        // 检查是否已存在相同内容
-        const existingIndex = state.history.findIndex(item => item.content === content);
-        if (existingIndex !== -1) {
-            // 移动到最前面
-            const [existing] = state.history.splice(existingIndex, 1);
-            existing.timestamp = Date.now();
-            state.history.unshift(existing);
-        } else {
-            // 添加新记录
-            state.history.unshift({
-                id: Date.now(),
-                content: content,
-                type: type,
-                timestamp: Date.now(),
-                preview: content.substring(0, 100)
-            });
-
-            // 限制历史记录数量
-            if (state.history.length > CONFIG.MAX_HISTORY) {
-                state.history = state.history.slice(0, CONFIG.MAX_HISTORY);
-            }
-        }
-
-        saveHistory();
-        renderHistory();
+        const timestamp = Date.now();
+        const existing = state.history.find(item => item.content === content);
+        const entry = existing
+            ? { ...existing, type, timestamp }
+            : { id: timestamp, content, type, timestamp, preview: content.substring(0, 100) };
+        const history = [entry, ...state.history.filter(item => item !== existing)];
+        return saveLists({ history: history.slice(0, CONFIG.MAX_HISTORY) });
     }
 
     function renderHistory() {
@@ -2915,6 +2681,7 @@
         const item = state.history.find(h => h.id === id);
         if (item) {
             if (native) return native.request('replace', { text: item.content });
+            clearCurrentDocumentContext();
             elements.codeInput.value = item.content;
             handleInputChange();
             closeHistory();
@@ -2923,29 +2690,14 @@
     }
 
     function deleteFromHistory(id) {
-        state.history = state.history.filter(h => h.id !== id);
-        saveHistory();
-        renderHistory();
-        showToast('已删除记录', 'info');
+        if (saveLists({ history: state.history.filter(h => h.id !== id) })) {
+            showToast('已删除记录', 'info');
+        }
     }
 
     function clearHistory() {
-        if (state.currentTab === 'favorites') {
-            // 清空收藏
-            if (state.favorites.length === 0) return;
-            state.favorites = [];
-            saveFavorites();
-            renderFavorites();
-            renderHistory(); // 更新历史列表中的收藏状态
-            showToast('收藏已清空', 'info');
-        } else {
-            // 清空历史
-            if (state.history.length === 0) return;
-            state.history = [];
-            saveHistory();
-            renderHistory();
-            showToast('历史记录已清空', 'info');
-        }
+        const tab = state.currentTab;
+        if (state[tab].length) showDeleteModal(tab);
     }
 
     function toggleHistory() {
@@ -2961,27 +2713,6 @@
     // ========================================
     // 收藏管理
     // ========================================
-    function loadFavorites() {
-        try {
-            const saved = localStorage.getItem(CONFIG.FAVORITES_KEY);
-            if (saved) {
-                state.favorites = JSON.parse(saved);
-                renderFavorites();
-            }
-        } catch (e) {
-            console.error('加载收藏失败:', e);
-            state.favorites = [];
-        }
-    }
-
-    function saveFavorites() {
-        try {
-            localStorage.setItem(CONFIG.FAVORITES_KEY, JSON.stringify(state.favorites));
-        } catch (e) {
-            console.error('保存收藏失败:', e);
-        }
-    }
-
     function renderFavorites() {
         // 更新收藏数量
         elements.favoritesCount.textContent = state.favorites.length;
@@ -3047,7 +2778,7 @@
         elements.favoritesList.querySelectorAll('.history-item-favorite').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                showDeleteFavoriteModal(parseInt(btn.dataset.id));
+                showDeleteModal('favorites', parseInt(btn.dataset.id));
             });
         });
 
@@ -3055,7 +2786,7 @@
         elements.favoritesList.querySelectorAll('.history-item-delete').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                showDeleteFavoriteModal(parseInt(btn.dataset.id));
+                showDeleteModal('favorites', parseInt(btn.dataset.id));
             });
         });
     }
@@ -3064,6 +2795,7 @@
         const item = state.favorites.find(f => f.id === id);
         if (item) {
             if (native) return native.request('replace', { text: item.content });
+            clearCurrentDocumentContext();
             elements.codeInput.value = item.content;
             handleInputChange();
             closeHistory();
@@ -3102,34 +2834,18 @@
         input.focus();
         input.select();
 
-        // 保存函数
+        // 两个列表可能包含同一篇文档，标题必须一起保存。
         const saveTitle = () => {
-            const newTitle = input.value.trim();
+            const title = input.value.trim();
             titleEl.classList.remove('editing');
-
-            item.title = newTitle;
-
-            if (source === 'history') {
-                saveHistory();
-                // 同步更新收藏中相同内容的标题
-                const favoriteItem = state.favorites.find(f => f.content === item.content);
-                if (favoriteItem) {
-                    favoriteItem.title = newTitle;
-                    saveFavorites();
+            const updates = {};
+            for (const name of [source, source === 'history' ? 'favorites' : 'history']) {
+                if (state[name].some(entry => entry.content === item.content)) {
+                    updates[name] = state[name].map(entry =>
+                        entry.content === item.content ? { ...entry, title } : entry);
                 }
-                renderHistory();
-                renderFavorites();
-            } else {
-                saveFavorites();
-                // 同步更新历史记录中相同内容的标题
-                const historyItem = state.history.find(h => h.content === item.content);
-                if (historyItem) {
-                    historyItem.title = newTitle;
-                    saveHistory();
-                }
-                renderFavorites();
-                renderHistory();
             }
+            if (!saveLists(updates)) titleEl.innerHTML = originalContent;
         };
 
         // 取消函数
@@ -3205,17 +2921,12 @@
             preview: historyItem.preview
         };
 
-        state.favorites.unshift(favoriteItem);
-        saveFavorites();
-
-        // 同步更新历史记录的标题
-        if (title) {
-            historyItem.title = title;
-            saveHistory();
+        const updates = { favorites: [favoriteItem, ...state.favorites] };
+        if (title && title !== historyItem.title) {
+            updates.history = state.history.map(entry =>
+                entry === historyItem ? { ...entry, title } : entry);
         }
-
-        renderFavorites();
-        renderHistory(); // 更新历史列表中的收藏状态和标题
+        if (!saveLists(updates)) return;
 
         hideFavoriteModal();
 
@@ -3235,26 +2946,36 @@
         }, 100);
     }
 
-    function showDeleteFavoriteModal(id) {
-        state.pendingDeleteFavoriteId = id;
+    function showDeleteModal(tab, id = null) {
+        const label = lists[tab].label;
+        const items = state[tab];
+        state.pendingDelete = { tab, items, id, trigger: document.activeElement };
+        document.getElementById('delete-title').textContent = id === null ? '清空' + label : '删除收藏';
+        document.getElementById('delete-description').textContent = id === null
+            ? `确定要清空全部 ${items.length} 条${label}吗？` : '确定要删除这个收藏吗？';
+        document.getElementById('btn-delete-favorite-confirm').textContent = id === null ? '确认清空' : '确认删除';
         elements.deleteFavoriteModal.classList.add('open');
+        document.getElementById('btn-delete-favorite-cancel').focus();
     }
 
-    function hideDeleteFavoriteModal() {
+    function hideDeleteModal() {
         elements.deleteFavoriteModal.classList.remove('open');
-        state.pendingDeleteFavoriteId = null;
+        state.pendingDelete?.trigger?.focus();
+        state.pendingDelete = null;
     }
 
-    function confirmDeleteFavorite() {
-        if (state.pendingDeleteFavoriteId === null) return;
-
-        state.favorites = state.favorites.filter(f => f.id !== state.pendingDeleteFavoriteId);
-        saveFavorites();
-        renderFavorites();
-        renderHistory(); // 更新历史列表中的收藏状态
-
-        hideDeleteFavoriteModal();
-        showToast('已从收藏中移除', 'info');
+    function confirmDelete() {
+        if (!state.pendingDelete) return;
+        const { tab, items, id } = state.pendingDelete;
+        hideDeleteModal();
+        if (items !== state[tab] || tab !== state.currentTab) {
+            showToast('列表已更新，请重新确认', 'info');
+            return;
+        }
+        const remaining = id === null ? [] : items.filter(item => item.id !== id);
+        if (saveLists({ [tab]: remaining })) {
+            showToast(id === null ? lists[tab].label + '已清空' : '已从收藏中移除', 'info');
+        }
     }
 
     // ========================================
@@ -3271,23 +2992,7 @@
         elements.favoritesList.classList.toggle('hidden', tab !== 'favorites');
         elements.historyList.classList.toggle('hidden', tab !== 'history');
 
-        // 更新清空按钮文本
-        const clearBtn = document.getElementById('btn-history-clear');
-        if (tab === 'favorites') {
-            clearBtn.innerHTML = `
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                </svg>
-                清空收藏
-            `;
-        } else {
-            clearBtn.innerHTML = `
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                </svg>
-                清空历史
-            `;
-        }
+        document.getElementById('history-clear-label').textContent = '清空' + lists[tab].label;
     }
 
     // ========================================
@@ -3354,7 +3059,12 @@
     // ========================================
     function initTheme() {
         // 从 localStorage 读取保存的主题
-        const savedTheme = localStorage.getItem('mermaid-viewer-theme');
+        let savedTheme;
+        try {
+            savedTheme = localStorage.getItem('mermaid-viewer-theme');
+        } catch (error) {
+            console.warn('无法读取主题设置', error);
+        }
         if (savedTheme) {
             document.documentElement.setAttribute('data-theme', savedTheme);
         } else {
@@ -3369,14 +3079,13 @@
         const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
 
         document.documentElement.setAttribute('data-theme', newTheme);
-        localStorage.setItem('mermaid-viewer-theme', newTheme);
+        try {
+            localStorage.setItem('mermaid-viewer-theme', newTheme);
+        } catch (error) {
+            showToast('主题仅对当前页面生效，无法保存到本机', 'info');
+        }
 
-        // 重新初始化 Mermaid 以应用新主题
-        mermaid.initialize({
-            startOnLoad: false,
-            theme: 'base',
-            themeVariables: getMermaidThemeVariables()
-        });
+        initMermaid();
 
         showToast(newTheme === 'dark' ? '已切换到暗黑模式' : '已切换到亮色模式', 'success');
 
@@ -3481,14 +3190,26 @@
     }
     
     function handleKeydown(e) {
+        if (state.pendingDelete) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                hideDeleteModal();
+            } else if (e.key === 'Tab') {
+                e.preventDefault();
+                const cancel = document.getElementById('btn-delete-favorite-cancel');
+                const confirm = document.getElementById('btn-delete-favorite-confirm');
+                (document.activeElement === cancel ? confirm : cancel).focus();
+            }
+            return;
+        }
+
         // Ctrl/Cmd + S: 保存到历史
         if ((e.ctrlKey || e.metaKey) && e.key === 's') {
             e.preventDefault();
             const content = elements.codeInput.value;
             if (content.trim()) {
                 const type = detectContentType(content);
-                saveToHistory(content, type);
-                showToast('已保存到历史记录', 'success');
+                if (saveToHistory(content, type)) showToast('已保存到历史记录', 'success');
             }
         }
 
@@ -3510,8 +3231,6 @@
                 exitFullscreen();
             } else if (elements.favoriteModal.classList.contains('open')) {
                 hideFavoriteModal();
-            } else if (elements.deleteFavoriteModal.classList.contains('open')) {
-                hideDeleteFavoriteModal();
             } else {
                 closeHistory();
                 hideExitModal();
@@ -3943,33 +3662,12 @@
      * 从文件夹加载文件
      */
     async function loadFileFromFolder(file) {
-        try {
-            if (native) {
-                await native.request('select', { path: file.path });
-                elements.folderNavigator.classList.remove('hover-active');
-                return;
-            }
-            const fileHandle = file.handle;
-            const fileData = await fileHandle.getFile();
-            const content = await fileData.text();
-            state.currentDocumentDirHandle = file.parentHandle || state.folderHandle;
-            state.currentSelectedFilePath = file.path;
-            renderFileList();
-
-            // 加载到编辑器
-            elements.codeInput.value = content;
-            handleInputChange();
-
-            // 关闭文件夹导航面板
-            if (elements.folderNavigator) {
-                elements.folderNavigator.classList.remove('hover-active');
-            }
-
-            showToast(`已加载: ${file.name}`, 'success');
-        } catch (error) {
-            console.error('加载文件失败:', error);
-            showToast('加载文件失败', 'error');
+        if (native) {
+            await native.request('select', { path: file.path });
+        } else {
+            await openDocument(async () => (await file.handle.getFile()).text(), file.name, file.name, file);
         }
+        elements.folderNavigator.classList.remove('hover-active');
     }
 
     // ========================================

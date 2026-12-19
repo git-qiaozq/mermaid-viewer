@@ -113,7 +113,7 @@
 
     function attach(callbacks) {
         api = callbacks;
-        const { elements, state, detectContentType, loadHistory, loadFavorites } = api;
+        const { elements, state, detectContentType } = api;
         const upload = document.getElementById('btn-upload');
         upload.title = '打开文件 (⌘O)';
         upload.querySelector('span').textContent = '打开文件';
@@ -130,10 +130,8 @@
             const text = elements.codeInput.value;
             request('edited', { text, type: detectContentType(text) });
         });
-        // Tabs share the same store, but each has its own in-memory list.
         window.addEventListener('storage', e => {
             if (e.key === 'mermaid-viewer-theme') themeChanged();
-            else { loadFavorites(); loadHistory(); }
         });
         matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
             if (!localStorage.getItem('mermaid-viewer-theme')) themeChanged();
@@ -151,6 +149,8 @@
             } else if (event === 'folder') {
                 await api.openFolder(directory(payload.name));
             } else if (event === 'load' || event === 'saved') {
+                state.fileExtension = payload.ext || '';
+                state.pendingOpen = null;
                 state.currentSelectedFilePath = payload.path;
                 state.currentDocumentDirHandle = payload.name ? { native: true } : null;
                 if (state.folderTree) api.renderFileList();

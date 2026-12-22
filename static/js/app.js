@@ -518,6 +518,10 @@
 
         // 文件上传
         elements.fileInput.addEventListener('change', handleFileUpload);
+        document.getElementById('btn-format-json').addEventListener('click', formatJSONInput);
+        document.getElementById('btn-copy-json-text').addEventListener('click', () => {
+            if (!isOpeningDocument()) copyText(elements.codeInput.value, '纯文本');
+        });
         document.getElementById('json-wrap-toggle').addEventListener('change', event => {
             elements.codeInput.classList.toggle('json-nowrap', !event.target.checked);
         });
@@ -706,6 +710,7 @@
         state.jsonView?.dispose();
         state.jsonView = null;
         const json = detectedType === 'json' && Boolean(content.trim());
+        document.getElementById('json-editor-actions').hidden = !json;
         const status = document.getElementById('json-status');
         status.textContent = json ? '校验中…' : '';
         status.className = '';
@@ -917,6 +922,43 @@
             zoom: state.currentZoom, previewLength: CONFIG.JSON_STRING_PREVIEW,
             copyText, locate: locateSource
         });
+    }
+
+    async function formatJSONInput() {
+        if (isOpeningDocument()) return;
+        const job = state.renderJob;
+        const input = elements.codeInput;
+        if (job?.type !== 'json' || job.formatting) return;
+        job.formatting = true;
+        try {
+            if (!await startRender(job)) {
+                if (state.renderJob === job) showToast('请先修正 JSON 格式错误', 'error');
+                return;
+            }
+            if (job !== state.renderJob || state.pendingOpen) return;
+            const output = await JsonSource.process('format', job.content, job.controller.signal, true);
+            if (job !== state.renderJob || state.pendingOpen || input.value !== job.content) return;
+            if (output === job.content) {
+                showToast('JSON 已是格式化文本', 'info');
+                return;
+            }
+
+            // insertText supports Undo but slows down sharply for thousands of lines.
+            input.focus();
+            if (output.length < CONFIG.JSON_NO_WRAP_SIZE) {
+                input.select();
+                document.execCommand?.('insertText', false, output);
+            }
+            if (input.value !== output) input.value = output;
+            // The Mac unsaved-change handler also listens for this input event.
+            if (state.renderJob.content !== output) input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.setSelectionRange(0, 0);
+            input.scrollTo(0, 0);
+        } catch (error) {
+            if (error.name !== 'AbortError') showToast('JSON 格式化失败：' + error.message, 'error');
+        } finally {
+            job.formatting = false;
+        }
     }
 
     async function copyText(text, label) {

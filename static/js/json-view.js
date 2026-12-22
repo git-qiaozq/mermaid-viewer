@@ -2,7 +2,7 @@
 const JsonView = (() => {
     'use strict';
 
-    const { WIDTH, PARENT, KEY, KEY_END, START, END, AFTER, SIZE } = JsonSource;
+    const { INDENT, WIDTH, PARENT, KEY, KEY_END, START, END, AFTER, SIZE } = JsonSource;
     const MAX_SCROLL_HEIGHT = 8000000;
     const OVERSCAN = 10;
     const ROW_HEIGHT = 27;
@@ -45,7 +45,7 @@ const JsonView = (() => {
         const open = new Uint8Array(count);
         // Nonnegative entries are source nodes. ~id marks a closing bracket.
         const rows = new Int32Array(count * 2);
-        const depth = new Uint16Array(count);
+        const depth = new Uint32Array(count);
         let length = 0;
         let selected = 0;
         let rowHeight = ROW_HEIGHT;
@@ -83,7 +83,7 @@ const JsonView = (() => {
             const stack = [];
             length = 0;
             for (let id = 0; id < count;) {
-                depth[id] = Math.min(stack.length, 60);
+                depth[id] = stack.length;
                 rows[length++] = id;
                 if (field(id, SIZE) && open[id]) {
                     stack.push(id++);
@@ -122,7 +122,7 @@ const JsonView = (() => {
             const container = object || token === '[';
             line.className = 'json-line';
             line.dataset.node = id;
-            line.style.paddingLeft = (0.65 + depth[id] * 1.55) + 'em';
+            line.style.paddingLeft = `calc(0.65em + ${depth[id] * INDENT.length}ch)`;
             if (!closing && selected === id) line.classList.add('is-selected');
             if (!closing && matches[current] === id) line.classList.add('is-match');
             if (container) line.classList.add(object ? 'json-object' : 'json-array');
@@ -139,15 +139,11 @@ const JsonView = (() => {
                 append(line, 'indent', '');
             }
 
-            if (!closing && id > 0) {
-                const offset = field(id, KEY);
-                if (offset >= 0) {
-                    const name = key(id);
-                    append(line, 'key', name.length > previewLength ? name.slice(0, previewLength) + '…"' : name, scope.value !== 'value');
-                    append(line, 'colon', ': ');
-                } else {
-                    append(line, 'index', String(-1 - offset));
-                }
+            const offset = field(id, KEY);
+            if (!closing && offset >= 0) {
+                const name = key(id);
+                append(line, 'key', name.length > previewLength ? name.slice(0, previewLength) + '…"' : name, scope.value !== 'value');
+                append(line, 'colon', ': ');
             }
             if (container) {
                 const end = object ? '}' : ']';
@@ -157,19 +153,20 @@ const JsonView = (() => {
                 const type = token === '"' ? 'string' : token === 'n' ? 'null'
                     : token === 't' || token === 'f' ? 'boolean' : 'number';
                 const long = field(id, END) - field(id, START) > previewLength + 2;
+                const value = long ? text.slice(field(id, START), field(id, START) + previewLength) + '…' : raw(id);
+                append(line, type, value, scope.value !== 'key');
                 if (long) {
                     const button = document.createElement('button');
                     button.className = 'json-expand';
                     button.textContent = '展开全文';
                     line.append(button);
                 }
-                const value = long ? text.slice(field(id, START), field(id, START) + previewLength) + '…' : raw(id);
-                append(line, type, value, scope.value !== 'key');
             }
             if ((closing || !open[id] || !size) && id && field(id, AFTER) < field(field(id, PARENT), AFTER)) {
                 append(line, 'comma', ',');
             }
             if (!closing && size) append(line, 'hint', size + (object ? ' 个字段' : ' 项'));
+            if (!closing && id && offset < 0) append(line, 'index', '[' + (-1 - offset) + ']');
             return line;
         }
 

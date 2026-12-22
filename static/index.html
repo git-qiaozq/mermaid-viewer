@@ -7,7 +7,7 @@
     <title>Mermaid Viewer - 本地图表展示工具</title>
     <link rel="stylesheet" href="css/highlight-dark.min.css">
     <link rel="stylesheet" href="css/style.css?v=7">
-    <link rel="stylesheet" href="css/json.css">
+    <link rel="stylesheet" href="css/json.css?v=2">
 </head>
 
 <body>
@@ -248,6 +248,21 @@
                 <div class="panel-header">
                     <h2>输入</h2>
                     <div class="panel-actions">
+                        <div id="json-editor-actions" hidden>
+                            <button type="button" class="upload-btn" id="btn-format-json" title="格式化 JSON（每级 4 个空格）" aria-label="格式化 JSON">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                    <path d="M3 4h18M8 9h13M8 14h9M3 19h18" />
+                                </svg>
+                                <span>格式化</span>
+                            </button>
+                            <button type="button" class="upload-btn" id="btn-copy-json-text" title="复制左侧全部纯文本" aria-label="复制纯文本">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="8" y="8" width="13" height="13" rx="2" />
+                                    <path d="M16 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1" />
+                                </svg>
+                                <span>复制纯文本</span>
+                            </button>
+                        </div>
                         <input type="file" id="file-input" accept=".md,.mmd,.mermaid,.txt,.markdown,.json" style="display: none;">
                         <button class="upload-btn" id="btn-open-folder" title="打开文件夹">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -659,9 +674,9 @@ console.log('Hello World');
     <script src="js/mermaid.min.js"></script>
     <script src="js/marked.min.js"></script>
     <script src="js/highlight.min.js"></script>
-    <script src="js/json-source.js?v=2"></script>
-    <script src="js/json-view.js"></script>
-    <script src="js/app.js?v=25"></script>
+    <script src="js/json-source.js?v=3"></script>
+    <script src="js/json-view.js?v=2"></script>
+    <script src="js/app.js?v=26"></script>
 </body>
 
 </html>

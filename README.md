@@ -2,13 +2,13 @@
 
 在本地预览 Mermaid 图表、Markdown 文档和 JSON 数据，支持离线使用。
 
-**[下载 Mac 版 1.1.0（Apple 芯片，2.7 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/macOS-1.1.0/MermaidViewer-1.1.0-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
+**[下载 Mac 版 1.1.1（Apple 芯片，2.7 MB）](https://github.com/git-qiaozq/mermaid-viewer/releases/download/macOS-1.1.1/MermaidViewer-1.1.1-AppleSilicon.zip)** · [安装说明](#mac-版下载安装) · [最新发布](https://github.com/git-qiaozq/mermaid-viewer/releases/latest)
 
 ## 功能特性
 
 - **Mermaid 图表渲染**：支持流程图、时序图、类图、状态图、ER图、甘特图、饼图等
 - **Markdown 文档渲染**：完整支持 GFM (GitHub Flavored Markdown)
-- **JSON 数据展示** 支持独立模式、格式校验、字段和值搜索、路径复制、原文定位和无损数字导出。
+- **JSON 数据展示** 支持格式校验、四空格格式化、复制纯文本、字段和值搜索、路径复制、原文定位和无损数字导出。
 - **智能识别**：自动检测输入内容类型（Mermaid/Markdown/JSON）
 - **文件上传**：支持 `.md`、`.mmd`、`.json`、`.txt`、`.markdown` 文件
 - **文件夹浏览**：打开本地文件夹，快速浏览和加载文件（Mac 独立版或 Chrome/Edge）
@@ -21,16 +21,16 @@
 
 Mac 独立版仅支持 **Apple 芯片（arm64）和 macOS 13 及以上版本**。在苹果菜单中选择「关于本机」可查看芯片和系统版本。Intel Mac 可使用[网页版](#网页版快速开始)。
 
-1. 下载 [MermaidViewer-1.1.0-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/macOS-1.1.0/MermaidViewer-1.1.0-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
+1. 下载 [MermaidViewer-1.1.1-AppleSilicon.zip](https://github.com/git-qiaozq/mermaid-viewer/releases/download/macOS-1.1.1/MermaidViewer-1.1.1-AppleSilicon.zip)。安装包已内置渲染组件和示例，无需安装 Python 或 Xcode。
 2. 在访达中双击 ZIP 解压，把 `MermaidViewer.app` 拖入「应用程序」文件夹。若已安装旧版，请先保存文档并退出旧版，再选择「替换」。
 3. 从「应用程序」打开 Mermaid Viewer，点击「示例」→「流程图」查看预览，或按 ⌘O 打开本地文件。
 
 ### 首次打开时提示无法验证开发者
 
-Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.1.0 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/macOS-1.1.0)上的 SHA-256 校验值比对。
+Mac 版使用临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源可信。若 ZIP 保存在「下载」文件夹中，可在「终端」运行以下命令，将输出与 [1.1.1 发布页](https://github.com/git-qiaozq/mermaid-viewer/releases/tag/macOS-1.1.1)上的 SHA-256 校验值比对。
 
 ```bash
-shasum -a 256 ~/Downloads/MermaidViewer-1.1.0-AppleSilicon.zip
+shasum -a 256 ~/Downloads/MermaidViewer-1.1.1-AppleSilicon.zip
 ```
 
 确认来源可信且校验值一致后，可前往「系统设置」→「隐私与安全性」，找到 Mermaid Viewer，点击「仍要打开」并按提示确认。若校验值不一致，或系统提示应用已损坏、会损害电脑，请停止安装。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
@@ -329,6 +329,8 @@ mermaid-viewer/
 ### 查找、折叠与复制
 
 - 打开 `.json` 文件会进入 JSON 模式。粘贴对象和数组可使用自动模式，检查片段或单个值时可手动切到 JSON。
+- 点击输入栏的「格式化」，按每级四个空格重新排版。只调整字符串外的空白，保留字段顺序、重复键、转义和 `7000.0` 等数字写法。校验失败时保留原文。打开的文件需要手动保存才会写回磁盘。
+- 「复制纯文本」复制左侧编辑框的全部内容，包括当前缩进和换行。右侧预览每级缩进四个字符，数组下标显示在行尾，不影响括号和字段对齐。
 - 搜索范围可选「全部」「字段」「值」。按不区分大小写的子串匹配，每个节点计一次。搜索会自动展开折叠的父节点。Enter 和 Shift + Enter 前后切换，Esc 清除搜索。
 - 点击行选中节点，点击箭头展开或折叠。树获得焦点后，可用上下键选行，左右键折叠、展开。右上角按钮可全部展开或折叠。
 - 「复制路径」使用从 0 开始的数组下标。带点号、空格等特殊字符的键使用方括号，例如 `$.orders[1].details["delivery.date"]`。同名重复键可能具有相同的路径，点「定位」可以区分原文中的位置。
@@ -345,7 +347,7 @@ mermaid-viewer/
 
 ### 导出 JSON
 
-- 「导出格式化 JSON」使用两个空格缩进。「导出 JSON 原文」保留编辑框中的排版。
+- 「导出格式化 JSON」与输入栏的「格式化」一样，每级缩进四个空格。「导出 JSON 原文」保留编辑框中的排版。
 - 两种导出都要求内容是完整的 JSON，均保留长整数、高精度小数、指数写法和字段顺序。重复键会在预览中标出，导出时保留所有同名字段。
 
 ## 离线部署
@@ -386,6 +388,11 @@ PORT = 8080  # 修改为你需要的端口
 MIT License
 
 ## 更新日志
+
+### Mac 独立版 1.1.1
+
+- JSON 输入栏新增「格式化」和「复制纯文本」。格式化只调整字符串外的空白，保留数字写法、重复键和字段顺序。
+- 输入、预览和格式化导出统一按每级四个空格缩进。数组下标移到预览行尾，展开和折叠时同层内容保持对齐。
 
 ### Mac 独立版 1.1.0
 

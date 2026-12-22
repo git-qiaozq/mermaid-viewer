@@ -6,6 +6,7 @@ const JsonSource = (() => {
     // Keep this factory self-contained so the exact same scanner runs in a local
     // worker on both file: (WKWebView) and http: without fetching another script.
     function createScanner() {
+        const INDENT = '    ';
         const WIDTH = 7;
         const PARENT = 0, KEY = 1, KEY_END = 2, START = 3, END = 4, AFTER = 5, SIZE = 6;
 
@@ -156,15 +157,19 @@ const JsonSource = (() => {
             // Only change whitespace outside tokens. Flush in chunks to avoid
             // retaining a separate string object for every token in a large file.
             const chunks = [];
-            let part = '';
+            let part = text.startsWith('\uFEFF') ? '\uFEFF' : '';
             let previous;
             let depth = 0;
+            let indentation = 0;
             for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:"]+/g)) {
                 const closing = token === ']' || token === '}';
                 const afterOpen = previous === '[' || previous === '{';
                 if (closing) depth--;
                 if (previous === ',' || closing !== afterOpen) {
-                    part += '\n' + '  '.repeat(Math.min(depth, 128));
+                    // Deep nesting can otherwise expand a few KB into gigabytes.
+                    indentation += depth * INDENT.length;
+                    if (indentation > 64 * 1024 * 1024) throw new RangeError('缩进过多，无法安全格式化');
+                    part += '\n' + INDENT.repeat(depth);
                 } else if (previous === ':') {
                     part += ' ';
                 }
@@ -179,7 +184,7 @@ const JsonSource = (() => {
             return chunks.join('') + part;
         }
 
-        return { parse, format, WIDTH, PARENT, KEY, KEY_END, START, END, AFTER, SIZE };
+        return { parse, format, INDENT, WIDTH, PARENT, KEY, KEY_END, START, END, AFTER, SIZE };
     }
 
     const scanner = createScanner();

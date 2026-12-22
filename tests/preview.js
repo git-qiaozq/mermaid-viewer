@@ -61,7 +61,7 @@ async function runTests(native) {
     click('#btn-export-json');
     await waitFor(() => saved.length === 1);
     const formatted = await saved.pop().text();
-    check(formatted.includes('\n  "id": ') && formatted.replace(/\s/g, '') === json.trim(), 'lossless formatting');
+    check(formatted.includes('\n    "id": ') && formatted.replace(/\s/g, '') === json.trim(), 'lossless formatting');
     click('#btn-export-json-raw');
     await waitFor(() => saved.length === 1);
     check(await saved.pop().text() === json, 'verbatim editor export');
@@ -69,7 +69,8 @@ async function runTests(native) {
     edit(escaped);
     await waitFor(() => el('.json-number')?.textContent === '1.20e+030');
     check(el('.json-warning') && el('.json-string').textContent === '"[link](url)"', 'escaped keys and strings');
-    check(JsonSource.format('\uFEFF' + escaped).includes('1e9999'), 'BOM and large exponent');
+    check(JsonSource.format('\uFEFF' + escaped).startsWith('\uFEFF[') && JsonSource.format(escaped).includes('1e9999'),
+        'BOM and large exponent');
     const longValue = 'abc'.repeat(210) + ' end';
     edit(JSON.stringify({ items: Array.from({ length: 101 }, (_, i) => i), longValue }));
     await waitFor(() => el('.json-expand'));
@@ -205,6 +206,49 @@ async function runTests(native) {
         el('#json-search').dispatchEvent(new Event('input'));
     }
 
+    click('[data-mode="auto"]');
+    const compact = String.raw`{"refs":[{"time":7000.0,"time":9007199254740993,"req":"a  b\n\u0061"},null]}`;
+    const pretty = String.raw`{
+    "refs": [
+        {
+            "time": 7000.0,
+            "time": 9007199254740993,
+            "req": "a  b\n\u0061"
+        },
+        null
+    ]
+}`;
+    edit(compact);
+    check(!el('#json-editor-actions').hidden, 'auto mode exposes JSON actions immediately');
+    click('#btn-copy-json-text');
+    check(copied.pop() === compact, 'copy original input as text');
+    click('#btn-format-json');
+    await waitFor(() => input.value === pretty && el('.json-warning'));
+    click('#btn-copy-json-text');
+    check(copied.pop() === pretty && el('.char-count').textContent.startsWith(String(pretty.length)),
+        'format and copy full editor text, preserving duplicate keys, numbers and escapes');
+    const positions = () => [...document.querySelectorAll('.json-line')].map(line =>
+        line.querySelector('.json-key, .json-brace, .json-bracket, .json-null').getBoundingClientRect().left);
+    for (const zoom of ['#btn-zoom-in', '#btn-zoom-reset']) {
+        click(zoom);
+        const x = positions();
+        const probe = document.createElement('span');
+        probe.style.cssText = 'display: inline-block; white-space: pre';
+        probe.textContent = '    ';
+        el('.json-tree').append(probe);
+        const step = probe.getBoundingClientRect().width;
+        probe.remove();
+        check(step > 0 && [0, 1, 2, 3, 3, 3, 2, 2, 1, 0].every((level, i) =>
+            Math.abs(x[i] - x[0] - level * step) < 1), 'four-space tree including array items ' + zoom);
+    }
+    click('.json-number');
+    click('#json-source');
+    check(input.value.slice(input.selectionStart, input.selectionEnd) === '"time": 7000.0', 'locate formatted source');
+    edit('[1,]');
+    click('#btn-format-json');
+    await waitFor(() => el('#json-locate-error'));
+    click('#btn-copy-json-text');
+    check(input.value === '[1,]' && copied.pop() === '[1,]', 'invalid JSON stays unchanged and copyable');
     click('[data-mode="json"]');
     for (const invalid of ['[1,]', 'true false', '1e-', '01', '"\\x"', '{"a" 5}', '{"a":', '[{}', '["\n"]']) {
         let problem;
@@ -295,7 +339,8 @@ async function runTests(native) {
     check(copied.pop() === 'record-29999', 'copy offscreen result');
     click('#btn-export-json');
     await waitFor(() => saved.length === 1);
-    check((await saved.pop().text()).includes('"record-29999"'), 'large formatted export');
+    const largeFormatted = await saved.pop().text();
+    check(largeFormatted.includes('"record-29999"'), 'large formatted export');
     check(launched === 2 && returned === 2 && released === 2, 'format in worker and reuse validated input');
     const signal = new AbortController().signal;
     const invalid = await JsonSource.process('parse', large + '\n!', signal).then(() => null, failure => failure);
@@ -306,10 +351,19 @@ async function runTests(native) {
     abort.abort();
     const error = await pending.then(() => null, failure => failure);
     check(error?.name === 'AbortError' && launched === released, 'cancel stale index');
+    click('#btn-format-json');
+    await waitFor(() => input.value === largeFormatted && el('.json-tree'));
+    click('#btn-copy-json-text');
+    check(copied.pop() === largeFormatted, 'large editor format matches export and copy');
+    const beforeFormat = launched;
+    click('#btn-format-json');
+    await Promise.resolve();
+    check(launched === beforeFormat + 1, 'format worker started');
     click('[data-mode="markdown"]');
     edit('# Replaced');
     await waitFor(() => el('.markdown-preview h1')?.textContent === 'Replaced');
-    check(!el('.json-tree') && !el('#json-search'), 'tear down JSON view');
+    check(input.value === '# Replaced' && launched === released, 'cancel formatting on document change');
+    check(!el('.json-tree') && !el('#json-search') && el('#json-editor-actions').hidden, 'tear down JSON view');
     window.Worker = WorkerClass;
     return checks.length + ' checks passed';
 }

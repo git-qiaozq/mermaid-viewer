@@ -220,6 +220,8 @@ async function runTests(native) {
 }`;
     edit(compact);
     check(!el('#json-editor-actions').hidden, 'auto mode exposes JSON actions immediately');
+    check(el('.editor-footer #json-editor-actions')?.textContent.replace(/\s/g, '') === '格式化压缩复制纯文本',
+        'JSON actions grouped in editor footer');
     click('#btn-copy-json-text');
     check(copied.pop() === compact, 'copy original input as text');
     click('#btn-format-json');
@@ -244,9 +246,20 @@ async function runTests(native) {
     click('.json-number');
     click('#json-source');
     check(input.value.slice(input.selectionStart, input.selectionEnd) === '"time": 7000.0', 'locate formatted source');
-    edit('[1,]');
+    click('#btn-compact-json');
+    await waitFor(() => input.value === compact && el('.json-warning'));
+    click('#btn-copy-json-text');
+    check(copied.pop() === compact && input.classList.contains('json-nowrap') && !el('#json-wrap').hidden,
+        'compact to one line and copy without changing string contents, duplicate keys or numbers');
+    click('#json-wrap-toggle');
+    check(input.value === compact && !input.classList.contains('json-nowrap'), 'soft wrapping keeps compact text');
     click('#btn-format-json');
+    await waitFor(() => input.value === pretty && el('.json-tree'));
+    check(el('#json-wrap').hidden, 'format again after compacting');
+    edit('[1,]');
+    click('#btn-compact-json');
     await waitFor(() => el('#json-locate-error'));
+    click('#btn-format-json');
     click('#btn-copy-json-text');
     check(input.value === '[1,]' && copied.pop() === '[1,]', 'invalid JSON stays unchanged and copyable');
     click('[data-mode="json"]');
@@ -355,6 +368,9 @@ async function runTests(native) {
     await waitFor(() => input.value === largeFormatted && el('.json-tree'));
     click('#btn-copy-json-text');
     check(copied.pop() === largeFormatted, 'large editor format matches export and copy');
+    click('#btn-compact-json');
+    await waitFor(() => input.value === large && el('.json-tree'));
+    check(input.classList.contains('json-nowrap') && launched === released, 'compact large JSON in worker');
     const beforeFormat = launched;
     click('#btn-format-json');
     await Promise.resolve();

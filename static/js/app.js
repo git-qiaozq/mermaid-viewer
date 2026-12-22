@@ -518,7 +518,8 @@
 
         // 文件上传
         elements.fileInput.addEventListener('change', handleFileUpload);
-        document.getElementById('btn-format-json').addEventListener('click', formatJSONInput);
+        document.getElementById('btn-format-json').addEventListener('click', () => formatJSONInput('format'));
+        document.getElementById('btn-compact-json').addEventListener('click', () => formatJSONInput('compact'));
         document.getElementById('btn-copy-json-text').addEventListener('click', () => {
             if (!isOpeningDocument()) copyText(elements.codeInput.value, '纯文本');
         });
@@ -924,8 +925,9 @@
         });
     }
 
-    async function formatJSONInput() {
+    async function formatJSONInput(operation) {
         if (isOpeningDocument()) return;
+        const compact = operation === 'compact';
         const job = state.renderJob;
         const input = elements.codeInput;
         if (job?.type !== 'json' || job.formatting) return;
@@ -936,29 +938,39 @@
                 return;
             }
             if (job !== state.renderJob || state.pendingOpen) return;
-            const output = await JsonSource.process('format', job.content, job.controller.signal, true);
+            const output = await JsonSource.process(operation, job.content, job.controller.signal, true);
             if (job !== state.renderJob || state.pendingOpen || input.value !== job.content) return;
             if (output === job.content) {
-                showToast('JSON 已是格式化文本', 'info');
+                if (compact) showSingleLineJSON();
+                showToast(compact ? 'JSON 已压缩为一行' : 'JSON 已是格式化文本', 'info');
                 return;
             }
 
             // insertText supports Undo but slows down sharply for thousands of lines.
             input.focus();
-            if (output.length < CONFIG.JSON_NO_WRAP_SIZE) {
+            if (Math.max(output.length, job.content.length) < CONFIG.JSON_NO_WRAP_SIZE) {
                 input.select();
                 document.execCommand?.('insertText', false, output);
             }
             if (input.value !== output) input.value = output;
             // The Mac unsaved-change handler also listens for this input event.
             if (state.renderJob.content !== output) input.dispatchEvent(new Event('input', { bubbles: true }));
+            if (compact) showSingleLineJSON();
             input.setSelectionRange(0, 0);
             input.scrollTo(0, 0);
         } catch (error) {
-            if (error.name !== 'AbortError') showToast('JSON 格式化失败：' + error.message, 'error');
+            if (error.name !== 'AbortError') {
+                showToast((compact ? 'JSON 压缩失败：' : 'JSON 格式化失败：') + error.message, 'error');
+            }
         } finally {
             job.formatting = false;
         }
+    }
+
+    function showSingleLineJSON() {
+        document.getElementById('json-wrap').hidden = false;
+        document.getElementById('json-wrap-toggle').checked = false;
+        elements.codeInput.classList.add('json-nowrap');
     }
 
     async function copyText(text, label) {

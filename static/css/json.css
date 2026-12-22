@@ -13,22 +13,36 @@
     overflow: auto;
 }
 
-.editor-panel .panel-header {
+.editor-panel .panel-header, .editor-footer {
     container-type: inline-size;
+}
+
+.editor-footer {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+
+.editor-footer-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
 }
 
 #json-editor-actions:not([hidden]) {
     display: flex;
-    gap: inherit;
+    gap: 6px;
 }
 
-@container (max-width: 490px) {
-    #json-editor-actions:not([hidden]) ~ .upload-btn span { display: none; }
+#json-editor-actions .upload-btn {
+    padding: 4px 8px;
+    white-space: nowrap;
+}
+
+@container (max-width: 450px) {
+    #json-editor-actions .upload-btn svg { display: none; }
+    #json-editor-actions .upload-btn { padding-inline: 6px; }
     .panel-actions .upload-btn { padding-inline: 8px; }
-}
-
-@container (max-width: 330px) {
-    #json-editor-actions .upload-btn span { display: none; }
 }
 
 #json-wrap:not([hidden]) {

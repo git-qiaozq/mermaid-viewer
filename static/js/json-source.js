@@ -152,7 +152,7 @@ const JsonSource = (() => {
             return { records, count, duplicateKeys };
         }
 
-        function format(text, checked = false) {
+        function format(text, checked = false, singleLine = false) {
             if (!checked) parse(text);
             // Only change whitespace outside tokens. Flush in chunks to avoid
             // retaining a separate string object for every token in a large file.
@@ -165,12 +165,12 @@ const JsonSource = (() => {
                 const closing = token === ']' || token === '}';
                 const afterOpen = previous === '[' || previous === '{';
                 if (closing) depth--;
-                if (previous === ',' || closing !== afterOpen) {
+                if (!singleLine && (previous === ',' || closing !== afterOpen)) {
                     // Deep nesting can otherwise expand a few KB into gigabytes.
                     indentation += depth * INDENT.length;
                     if (indentation > 64 * 1024 * 1024) throw new RangeError('缩进过多，无法安全格式化');
                     part += '\n' + INDENT.repeat(depth);
-                } else if (previous === ':') {
+                } else if (!singleLine && previous === ':') {
                     part += ' ';
                 }
                 part += token;
@@ -184,7 +184,8 @@ const JsonSource = (() => {
             return chunks.join('') + part;
         }
 
-        return { parse, format, INDENT, WIDTH, PARENT, KEY, KEY_END, START, END, AFTER, SIZE };
+        const compact = (text, checked) => format(text, checked, true);
+        return { parse, format, compact, INDENT, WIDTH, PARENT, KEY, KEY_END, START, END, AFTER, SIZE };
     }
 
     const scanner = createScanner();
